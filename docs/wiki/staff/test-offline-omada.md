@@ -19,6 +19,8 @@ Procedura **passo-passo** per simulare l’evento in bosco: niente internet vers
 
 **Non confondere le reti:** smartphone giocatori e kiosk pilota usano la LAN Omada (`192.168.100.x`), **non** `10.42.0.1` (solo emergenza staff).
 
+La modalità **misto** non è questo test: lì i telefoni usano il 5G e le console escono su Internet. Qui si prova il bosco senza WAN (`event`).
+
 ---
 
 ## Hardware minimo per il test

@@ -1,0 +1,40 @@
+# Generato sul Pi da install_mirror_network.sh (mirror-emergency-portal.conf).
+# Il file attivo non va in git: contiene il token locale del pannello.
+# Risponde solo ai client della subnet WiFi staff (geo). La LAN evento e
+# Internet non vedono il pannello, anche se indovinano l'Host.
+
+geo $kor35_emergency_client {
+    default 0;
+    @EMERGENCY_SUBNET@ 1;
+}
+
+server {
+    listen 80;
+    server_name
+        @EMERGENCY_WIFI_IP@
+        pi.local
+        connectivitycheck.gstatic.com
+        connectivitycheck.android.com
+        clients3.google.com
+        captive.apple.com
+        www.msftconnecttest.com
+        ipv6.msftconnecttest.com
+        detectportal.firefox.com
+        neverssl.com;
+
+    # Client fuori dal WiFi staff: non è il sito di gioco (quello resta
+    # sul default_server con Host www.kor35.it o l'IP della LAN Omada).
+    if ($kor35_emergency_client = 0) {
+        return 404;
+    }
+
+    location / {
+        proxy_pass http://@EMERGENCY_WIFI_IP@:@EMERGENCY_PORTAL_PORT@;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Kor35-Portal-Token "@PORTAL_TOKEN@";
+        proxy_connect_timeout 2s;
+        proxy_read_timeout 15s;
+    }
+}

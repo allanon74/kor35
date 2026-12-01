@@ -1,6 +1,6 @@
 # Mirror Raspberry Pi — procedure
 
-Il **mirror** (`ENV=mirror`) è un Raspberry Pi replica del master (`prod`): sync DB ~ogni 2 min, stack Docker + controller **Omada**, due modalità rete.
+Il **mirror** (`ENV=mirror`) è un Raspberry Pi replica del master (`prod`): sync DB ~ogni 2 min, stack Docker + controller **Omada**, tre modalità rete (router, evento, misto).
 
 **Test offline con mesh Omada (passi numerati):** vedi pagina Wiki [Test sistema disconnesso](/regolamento/staff-test-offline-omada).
 
@@ -9,14 +9,21 @@ SSH pubblico: `kor35.ddns.net:10022` (alias `kor35-mirror`)
 
 ---
 
-## Due modalità rete
+## Tre modalità rete
 
-| Modalità | Quando | `eth0` | DHCP `192.168.100.0/24` |
-|----------|--------|--------|-------------------------|
-| **router** | Pi collegato al router di casa | DHCP router (es. `192.168.1.200`) | **Spento** |
-| **event** | Bosco / offline | Statico `192.168.100.1/24` | **Attivo** (dnsmasq) |
+| Modalità | Quando | `eth0` | DHCP `192.168.100.0/24` | `www.kor35.it` |
+|----------|--------|--------|-------------------------|----------------|
+| **router** | Pi collegato al router di casa | DHCP router (es. `192.168.1.200`) | **Spento** | sito pubblico |
+| **event** | Bosco, sito locale | Statico `192.168.100.1/24` | **Attivo** (dnsmasq) | il Pi |
+| **misto** | Evento con 5G: i telefoni usano la rete cellulare, le console prendono Internet dal Pi | Statico `192.168.100.1/24` | **Attivo**, senza hijack DNS | sito pubblico, via NAT |
 
-WiFi staff **sempre**: SSID `Pi_Emergenza` / `Pi_emergenza` → `10.42.0.1` (NetworkManager `Hotspot-Emergenza` **oppure** `hostapd` systemd).  
+In **misto** collega uno smartphone al Pi in tethering USB: le console sulla WiFi Omada (`kor35-larp`) escono su Internet. I giocatori non usano quella WiFi per il sito.
+
+WiFi staff **sempre**: SSID `Pi_Emergenza` / `Pi_emergenza` → `10.42.0.1`. Aprendo quella rete compare il pannello modalità (`http://10.42.0.1:8095/` o `http://pi.local/`). Da lì si cambia Router / Evento / Misto senza SSH.
+
+Telegram e email escono solo se il Pi ha una rotta Internet (router, misto, oppure evento con telefono USB). Senza rotta l'invio dei messaggi in gioco non resta in attesa.
+
+L'hotspot è NetworkManager `Hotspot-Emergenza` **oppure** `hostapd` systemd.  
 WiFi **giocatori**: `kor35-larp` via antenne Omada — **non** usare `10.42.0.1` per l'app.
 
 ---

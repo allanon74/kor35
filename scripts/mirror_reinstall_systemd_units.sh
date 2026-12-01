@@ -26,7 +26,7 @@ mirror_pi_log "Arresto unit mirror (evita restart loop durante aggiornamento)...
 systemctl stop kor35-mirror-emergency-wifi.service 2>/dev/null || true
 systemctl stop kor35-mirror-ensure-emergency-wifi.service 2>/dev/null || true
 
-for unit in kor35-mirror-dhcp-event.service kor35-mirror-emergency-wifi.service kor35-mirror-network-mode.service kor35-mirror-ensure-emergency-wifi.service; do
+for unit in kor35-mirror-dhcp-event.service kor35-mirror-emergency-wifi.service kor35-mirror-network-mode.service kor35-mirror-ensure-emergency-wifi.service kor35-mirror-emergency-portal.service kor35-mirror-uplink-nat.service; do
   src="$ROOT_DIR/config/systemd/$unit"
   dst="/etc/systemd/system/$unit"
   if [ ! -f "$src" ]; then
@@ -44,4 +44,8 @@ if [ -f /etc/systemd/system/kor35-mirror-emergency-wifi.service ]; then
 fi
 
 systemctl daemon-reload
+systemctl enable kor35-mirror-emergency-portal.service
+systemctl enable kor35-mirror-uplink-nat.service
+systemctl restart kor35-mirror-emergency-portal.service \
+  || mirror_pi_warn "pannello Pi_Emergenza non riavviato"
 mirror_pi_log "Unit systemd aggiornate dal monorepo (${ROOT_DIR}/config/systemd/)."

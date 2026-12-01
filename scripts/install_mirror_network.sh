@@ -72,9 +72,12 @@ if [ "${EMERGENCY_WIFI_PASSPHRASE:-CHANGE_ME_EMERGENCY_PSK}" = "CHANGE_ME_EMERGE
   mirror_pi_warn "EMERGENCY_WIFI_PASSPHRASE non configurata in /etc/kor35/mirror-network.env"
 fi
 
-mirror_pi_render_template \
-  "$ROOT_DIR/config/mirror/network/dnsmasq-event.conf.template" \
-  /etc/kor35/dnsmasq-event.conf
+current_mode="$(mirror_pi_read_mode_state)"
+if [ "$current_mode" = "misto" ]; then
+  mirror_pi_render_dhcp_conf misto
+else
+  mirror_pi_render_dhcp_conf event
+fi
 
 mirror_pi_render_template \
   "$ROOT_DIR/config/mirror/network/hostapd-emergency.conf.template" \
@@ -111,6 +114,18 @@ if ! "${ROOT_DIR}/scripts/mirror_ensure_emergency_wifi.sh"; then
   mirror_pi_warn "WiFi emergenza non attiva dopo install — verifica EMERGENCY_WIFI_PASSPHRASE in /etc/kor35/mirror-network.env"
 fi
 
+portal_token="$(mirror_pi_ensure_portal_token)"
+mirror_pi_render_emergency_portal_nginx "$portal_token"
+mirror_pi_reload_frontend_nginx
+mirror_pi_install_emergency_dns_hijack
+mirror_pi_install_misto_dispatcher
+systemctl enable kor35-mirror-emergency-portal.service
+systemctl enable kor35-mirror-uplink-nat.service
+systemctl restart kor35-mirror-emergency-portal.service || mirror_pi_warn "pannello Pi_Emergenza non avviato (l'IP 10.42.0.1 c'è?)"
+if [ "$current_mode" = "misto" ]; then
+  systemctl start kor35-mirror-uplink-nat.service || mirror_pi_warn "NAT misto non riapplicato"
+fi
+
 if [ -f "${ROOT_DIR}/scripts/install_mirror_noip.sh" ]; then
   bash "${ROOT_DIR}/scripts/install_mirror_noip.sh" || mirror_pi_warn "client No-IP non installato"
 fi
@@ -129,8 +144,11 @@ echo "Verifica:"
 echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_check.sh"
 echo ""
 echo "Applica modalità:"
-echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_apply_mode.sh --mode router   # ora (collegato al router)"
-echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_apply_mode.sh --mode event    # prima dell'evento offline"
+echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_apply_mode.sh --mode router   # a casa, collegato al router"
+echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_apply_mode.sh --mode event    # bosco, sito locale"
+echo "  sudo ${KOR35_REPO_PATH}/scripts/mirror_network_apply_mode.sh --mode misto    # Omada + Internet per le console (telefono USB)"
+echo ""
+echo "Pannello dalla WiFi Pi_Emergenza: http://${EMERGENCY_WIFI_IP}:${EMERGENCY_PORTAL_PORT}/ oppure http://pi.local/"
 echo ""
 if [ "$INSTALL_AUTO_MODE" = "1" ]; then
   echo "Al prossimo boot: kor35-mirror-network-mode.service esegue --mode auto"

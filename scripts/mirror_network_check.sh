@@ -38,6 +38,8 @@ OMADA_OK=0
 DHCP_EVENT_ACTIVE=0
 EMERGENCY_WIFI_ACTIVE=0
 NGINX_EVENT_VHOST=0
+UPLINK_NAT=0
+PORTAL_ACTIVE=0
 HEALTH_LOCAL_OK=0
 DHCP_CONFLICT=0
 NOIP_TIMER="inactive"
@@ -69,10 +71,20 @@ if curl -fsS --max-time 5 http://127.0.0.1/api/healthz/ >/dev/null 2>&1; then
   HEALTH_LOCAL_OK=1
 fi
 
-# Conflitto: DHCP evento attivo ma internet raggiungibile (tipico errore su router)
-if [ "$DHCP_EVENT_ACTIVE" = "1" ] && [ "$HAS_INTERNET" = "1" ]; then
+# Conflitto vero: a casa il DHCP Omada non deve restare acceso.
+# In evento o misto una rotta Internet (telefono USB) è voluta, non un errore.
+if [ "$MODE" = "router" ] && [ "$DHCP_EVENT_ACTIVE" = "1" ]; then
   DHCP_CONFLICT=1
 fi
+
+UPLINK_IFACE=""
+if UPLINK_IFACE="$(mirror_pi_detect_uplink "$LAN_IFACE" "$EMERGENCY_WIFI_INTERFACE" 2>/dev/null)"; then
+  :
+else
+  UPLINK_IFACE=""
+fi
+mirror_pi_uplink_nat_active && UPLINK_NAT=1 || true
+mirror_pi_service_active kor35-mirror-emergency-portal.service && PORTAL_ACTIVE=1 || true
 
 if command -v systemctl >/dev/null 2>&1 && systemctl is-active --quiet kor35-mirror-noip.timer 2>/dev/null; then
   NOIP_TIMER="active"
@@ -113,6 +125,9 @@ if [ "$JSON_OUTPUT" = "1" ]; then
   "nginx_event_vhost": $NGINX_EVENT_VHOST,
   "health_local_ok": $HEALTH_LOCAL_OK,
   "dhcp_conflict": $DHCP_CONFLICT,
+  "uplink_interface": "$UPLINK_IFACE",
+  "uplink_nat": $UPLINK_NAT,
+  "emergency_portal": $PORTAL_ACTIVE,
   "noip_timer": "$NOIP_TIMER",
   "noip_public_ip": "$NOIP_PUBLIC_IP",
   "noip_result": "$NOIP_RESULT",
@@ -135,6 +150,9 @@ echo "Healthz locale:          $([ "$HEALTH_LOCAL_OK" = "1" ] && echo OK || echo
 echo "DHCP evento (dnsmasq):   $([ "$DHCP_EVENT_ACTIVE" = "1" ] && echo ATTIVO || echo spento)"
 echo "WiFi emergenza service:  $([ "$EMERGENCY_WIFI_ACTIVE" = "1" ] && echo ATTIVO || echo spento)"
 echo "Nginx vhost evento HTTP: $([ "$NGINX_EVENT_VHOST" = "1" ] && echo attivo || echo disattivo)"
+echo "Uplink WAN:              ${UPLINK_IFACE:-nessuno}"
+echo "NAT console (misto):     $([ "$UPLINK_NAT" = "1" ] && echo attivo || echo spento)"
+echo "Pannello Pi_Emergenza:   $([ "$PORTAL_ACTIVE" = "1" ] && echo "ATTIVO http://${EMERGENCY_WIFI_IP}:${EMERGENCY_PORTAL_PORT}/" || echo spento)"
 echo "No-IP kor35.ddns.net:    timer ${NOIP_TIMER}; IP ${NOIP_PUBLIC_IP:-n/d}; esito ${NOIP_RESULT:-n/d}; UPnP ${NOIP_UPNP:-n/d}"
 TUNNEL_STATE="n/d"
 if command -v systemctl >/dev/null 2>&1; then
@@ -144,12 +162,26 @@ echo "Galleria mirror.kor35.it: ${TUNNEL_STATE}"
 echo ""
 
 if [ "$DHCP_CONFLICT" = "1" ]; then
-  mirror_pi_warn "DHCP evento attivo con internet raggiungibile — rischio conflitto col router."
+  mirror_pi_warn "Modalità router ma DHCP evento ancora attivo — rischio conflitto col router di casa."
   mirror_pi_warn "Esegui: sudo ./scripts/mirror_network_apply_mode.sh --mode router"
 fi
 
-if [ "$MODE" = "event" ] && [ "$DHCP_EVENT_ACTIVE" != "1" ]; then
-  mirror_pi_warn "Modalità event registrata ma DHCP evento non attivo."
+if [ "$MODE" = "misto" ] && [ -z "$UPLINK_IFACE" ]; then
+  mirror_pi_warn "Modalità misto senza uplink. Collega un telefono in tethering USB."
+fi
+
+if [ "$MODE" = "misto" ] && [ -n "$UPLINK_IFACE" ] && [ "$UPLINK_NAT" != "1" ]; then
+  mirror_pi_warn "Uplink ${UPLINK_IFACE} presente ma NAT spento. Riapplica: sudo ./scripts/mirror_network_apply_mode.sh --mode misto"
+fi
+
+if [ "$MODE" = "event" ] && [ "$HAS_INTERNET" = "1" ]; then
+  mirror_pi_log "Rotta Internet presente in modalità evento: Telegram e email possono uscire. I client Omada restano sul sito locale."
+fi
+
+if [ "$MODE" = "event" ] || [ "$MODE" = "misto" ]; then
+  if [ "$DHCP_EVENT_ACTIVE" != "1" ]; then
+    mirror_pi_warn "Modalità ${MODE} registrata ma DHCP evento non attivo."
+  fi
 fi
 
 if [ "$MODE" = "router" ] && [ "$DHCP_EVENT_ACTIVE" = "1" ]; then
@@ -181,5 +213,6 @@ fi
 echo ""
 echo "Prossimi passi:"
 echo "  sudo ./scripts/mirror_network_apply_mode.sh --mode router   # a casa, collegato al router"
-echo "  sudo ./scripts/mirror_network_apply_mode.sh --mode event    # bosco / offline"
-echo "  sudo ./scripts/mirror_network_apply_mode.sh --mode auto     # boot: sceglie in automatico"
+echo "  sudo ./scripts/mirror_network_apply_mode.sh --mode event    # bosco, sito locale"
+echo "  sudo ./scripts/mirror_network_apply_mode.sh --mode misto    # Omada + Internet console (telefono USB)"
+echo "  Pannello WiFi staff: http://${EMERGENCY_WIFI_IP}:${EMERGENCY_PORTAL_PORT}/  o  http://pi.local/"

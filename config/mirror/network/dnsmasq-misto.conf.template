@@ -1,0 +1,20 @@
+# Generato da mirror_network_apply_mode.sh → /etc/kor35/dnsmasq-event.conf
+# Modalità misto: DHCP sulla LAN Omada, DNS pubblico (niente hijack di www.kor35.it).
+# Le console escono su Internet tramite il NAT verso il telefono USB / uplink.
+
+interface=@EVENT_LAN_INTERFACE@
+bind-interfaces
+except-interface=lo
+except-interface=@EMERGENCY_WIFI_INTERFACE@
+
+dhcp-range=@EVENT_DHCP_RANGE_START@,@EVENT_DHCP_RANGE_END@,12h
+dhcp-option=option:router,@EVENT_LAN_IP@
+dhcp-option=option:dns-server,@EVENT_LAN_IP@
+
+# Nessun address=/www.kor35.it/: i client devono raggiungere il sito pubblico.
+no-resolv
+server=1.1.1.1
+server=8.8.8.8
+
+log-queries
+log-dhcp

@@ -177,14 +177,51 @@ La chiave privata sta sul Pi in `/etc/kor35/mirror-tunnel/` (non nel git). Su pr
 
 Il workflow prova prima `kor35.ddns.net:10022`. Se il Pi è su un hotspot del telefono quella strada non risponde: GitHub entra allora su `www.kor35.it` come utente `kor35-mirror-jump` e, da lì, sulla porta `127.0.0.1:18022`, che la galleria collega alla SSH del Pi. Quella porta non è aperta su Internet. I secret `MIRROR_SERVER_HOST` e `MIRROR_SERVER_SSH_PORT` restano il DDNS. Non va messo `mirror.kor35.it` al loro posto: quel nome è il sito, non la SSH.
 
-## Due modalità operative
+## Tre modalità operative
 
 | Modalità | Quando | LAN `eth0` | DHCP `192.168.100.0/24` | `www.kor35.it` |
 |----------|--------|------------|---------------------------|----------------|
 | **router** | Pi collegato al router di casa | DHCP dal router | **Spento** (evita conflitti) | via internet / DDNS |
-| **event** | Bosco, senza WAN | Statico `192.168.100.1/24` | **Attivo** (dnsmasq) | HTTP locale + DNS → Pi |
+| **event** | Bosco, sito servito dal Pi | Statico `192.168.100.1/24` | **Attivo** (dnsmasq + hijack DNS) | HTTP locale + DNS → Pi |
+| **misto** | Evento coperto dal 5G: i telefoni dei giocatori usano la rete cellulare; le console di pilotaggio sono sulla WiFi Omada e devono avere Internet | Statico `192.168.100.1/24` | **Attivo**, DNS pubblico (niente hijack) | il sito pubblico, tramite NAT |
 
-In entrambe le modalità resta attiva la WiFi **`Pi_emergenza`** (`wlan0`, `10.42.0.1`) per staff/debug.
+In tutte le modalità resta attiva la WiFi **`Pi_emergenza`** (`wlan0`, `10.42.0.1`) per staff/debug.
+
+### Modalità misto
+
+1. Il cavo `eth0` resta sulla rete delle antenne Omada (`192.168.100.1`, DHCP del Pi).
+2. Uno smartphone in **tethering USB** (o un'altra WAN che non sia `eth0` né `wlan0`) è l'uplink. Il Pi fa NAT: le console su `kor35-larp` escono su Internet e aprono `https://www.kor35.it` (il master pubblico, non la copia locale).
+3. I telefoni dei giocatori non si collegano all'Omada per il sito: usano il 5G.
+
+`MIRROR_UPLINK_INTERFACE` in `/etc/kor35/mirror-network.env` forza l'interfaccia. Se è vuoto, si usa la default route oppure `usb*` / `enx*` / `wwan*`.
+
+Un telefono USB dà Internet **in uscita**. Non rende raggiungibile `kor35.ddns.net` dall'esterno (CGNAT).
+
+### Pannello sulla WiFi Pi_Emergenza
+
+Con lo smartphone o il laptop sulla rete staff:
+
+| Come si apre | Indirizzo |
+|--------------|-----------|
+| Popup «accedi alla rete» (captive portal) | automatico, se l'hotspot è NetworkManager |
+| Sempre | `http://10.42.0.1:8095/` |
+| Nome | `http://pi.local/` |
+
+Tre pulsanti: **Router**, **Evento**, **Misto**. Chiedono una conferma. Il PIN è opzionale (`MIRROR_PANEL_PIN`). La pagina non risponde sulla LAN Omada né da Internet.
+
+Dopo `git pull` sul Pi:
+
+```bash
+sudo make mirror-install-network ENV=mirror MIRROR_NETWORK_AUTO_BOOT=0
+```
+
+Poi riconnetti il WiFi staff, così il DNS captive viene riletto.
+
+### Notifiche Telegram e email quando il Pi è il server
+
+Ogni messaggio in gioco prova anche web push, FCM, Telegram e email. Senza una rotta quei tentativi restavano appesi e l'invio sembrava lentissimo.
+
+Ora, se non c'è rotta TCP verso Internet, quei canali si saltano e il messaggio resta nell'app. Collegare un uplink (telefono USB o cavo) **in modalità evento** basta perché il Pi stesso raggiunga Telegram e la mail: i giocatori sull'Omada continuano a usare il sito locale, senza NAT. In **misto** lo stesso uplink è anche la linea delle console.
 
 ### Script e Make (sul Pi)
 

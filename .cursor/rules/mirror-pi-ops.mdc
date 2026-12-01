@@ -151,8 +151,11 @@ Documentazione completa: **`docs/MIRROR_PI_NETWORK.md`**.
 | Modalità | Quando | DHCP `192.168.100.0/24` |
 |----------|--------|---------------------------|
 | `router` | Pi collegato al router, sync verso master | **Spento** |
-| `event` | Bosco / offline, mesh Omada | **Attivo** (dnsmasq) |
-| `auto` | Boot | internet OK → router, altrimenti event |
+| `event` | Bosco / offline, mesh Omada, `www.kor35.it` locale | **Attivo** (dnsmasq + hijack DNS) |
+| `misto` | Evento con 5G: console su Omada, Internet da telefono USB; i giocatori usano la rete cellulare | **Attivo**, DNS pubblico, NAT verso l'uplink |
+| `auto` | Boot | se lo stato è già `misto` lo mantiene; altrimenti internet OK → router, altrimenti event |
+
+Pannello staff sulla WiFi `Pi_Emergenza`: `http://10.42.0.1:8095/` o `http://pi.local/` (captive portal). Non è raggiungibile dalla LAN Omada.
 
 Sul Pi:
 

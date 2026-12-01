@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Applica modalità rete mirror Pi: router | event | auto
+# Applica modalità rete mirror Pi: router | event | misto | auto
 #
 # router — DHCP dal router, spegne dnsmasq 192.168.100.0/24, rimuove vhost HTTP evento
 # event  — IP statico 192.168.100.1, DHCP+DNS locale, abilita vhost HTTP www.kor35.it
-# auto   — event se internet non raggiungibile, altrimenti router
+# misto  — come event per Omada/DHCP, ma DNS pubblico e NAT verso telefono USB / WAN
+# auto   — se la modalità salvata è misto la mantiene; altrimenti event senza internet, router con internet
 #
 # Uso:
 #   sudo ./scripts/mirror_network_apply_mode.sh --mode router
 #   sudo ./scripts/mirror_network_apply_mode.sh --mode event
+#   sudo ./scripts/mirror_network_apply_mode.sh --mode misto
 #   sudo ./scripts/mirror_network_apply_mode.sh --mode auto
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -35,7 +37,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "$MODE" ]; then
-  mirror_pi_err "specificare --mode router|event|auto"
+  mirror_pi_err "specificare --mode router|event|misto|auto"
   exit 1
 fi
 
@@ -51,7 +53,11 @@ LAN_IFACE="$(mirror_pi_detect_lan_interface)" || {
 }
 
 if [ "$MODE" = "auto" ]; then
-  if mirror_pi_has_internet; then
+  current="$(mirror_pi_read_mode_state)"
+  if [ "$current" = "misto" ]; then
+    MODE="misto"
+    mirror_pi_log "auto: modalità misto già scelta, la mantengo"
+  elif mirror_pi_has_internet; then
     MODE="router"
     mirror_pi_log "auto: internet OK → modalità router"
   else
@@ -61,9 +67,9 @@ if [ "$MODE" = "auto" ]; then
 fi
 
 case "$MODE" in
-  router|event) ;;
+  router|event|misto) ;;
   *)
-    mirror_pi_err "modalità non valida: $MODE (usa router|event|auto)"
+    mirror_pi_err "modalità non valida: $MODE (usa router|event|misto|auto)"
     exit 1
     ;;
 esac
@@ -139,14 +145,7 @@ enable_nginx_event_vhost() {
   fi
   cp "$src" "$dst"
   mirror_pi_log "Abilitato vhost HTTP evento: mirror-event-local.conf"
-  if docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'kor35_mirror_frontend'; then
-    (
-      cd "$(mirror_pi_compose_dir)"
-      export COMPOSE_PROJECT_NAME
-      export KOR35_BACKEND_ENV_FILE
-      docker compose -f compose.base.yml -f compose.mirror.yml exec -T frontend nginx -s reload
-    ) || mirror_pi_warn "reload nginx fallito (container frontend non pronto?)"
-  fi
+  mirror_pi_reload_frontend_nginx
 }
 
 disable_nginx_event_vhost() {
@@ -154,15 +153,13 @@ disable_nginx_event_vhost() {
   if [ -f "$dst" ]; then
     rm -f "$dst"
     mirror_pi_log "Rimosso vhost HTTP evento"
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'kor35_mirror_frontend'; then
-      (
-        cd "$(mirror_pi_compose_dir)"
-        export COMPOSE_PROJECT_NAME
-        export KOR35_BACKEND_ENV_FILE
-        docker compose -f compose.base.yml -f compose.mirror.yml exec -T frontend nginx -s reload
-      ) || true
-    fi
+    mirror_pi_reload_frontend_nginx
   fi
+}
+
+restart_event_dhcp() {
+  systemctl enable kor35-mirror-dhcp-event.service
+  systemctl restart kor35-mirror-dhcp-event.service
 }
 
 ensure_emergency_wifi() {
@@ -179,18 +176,34 @@ ensure_stack() {
   fi
 }
 
-if [ "$MODE" = "event" ]; then
-  apply_event_lan_ip
-  systemctl enable --now kor35-mirror-dhcp-event.service
-  enable_nginx_event_vhost
-  ensure_stack
-  mirror_pi_log "Modalità EVENTO: Omada UI su http://${EVENT_LAN_IP}:8088 — giocatori su WiFi kor35-larp → http://www.kor35.it/"
-else
-  apply_router_dhcp
-  systemctl disable --now kor35-mirror-dhcp-event.service 2>/dev/null || true
-  disable_nginx_event_vhost
-  mirror_pi_log "Modalità ROUTER: sync verso master attivo; DHCP locale 192.168.100.0/24 spento"
-fi
+case "$MODE" in
+  event)
+    apply_event_lan_ip
+    mirror_pi_render_dhcp_conf event
+    restart_event_dhcp
+    enable_nginx_event_vhost
+    ensure_stack
+    mirror_pi_log "Modalità EVENTO: Omada UI su http://${EVENT_LAN_IP}:8088 — giocatori su WiFi kor35-larp → http://www.kor35.it/"
+    mirror_pi_log "Telegram/email: se colleghi un telefono USB (tethering) o un'altra WAN, il Pi la usa per le notifiche. I client Omada restano sul sito locale (niente NAT)."
+    ;;
+  misto)
+    apply_event_lan_ip
+    mirror_pi_render_dhcp_conf misto
+    restart_event_dhcp
+    disable_nginx_event_vhost
+    ensure_stack
+    mirror_pi_log "Modalità MISTO: DHCP Omada acceso, www.kor35.it resta il sito pubblico. Collega un telefono in tethering USB: le console su kor35-larp escono su Internet."
+    ;;
+  router)
+    apply_router_dhcp
+    systemctl disable --now kor35-mirror-dhcp-event.service 2>/dev/null || true
+    disable_nginx_event_vhost
+    mirror_pi_log "Modalità ROUTER: sync verso master attivo; DHCP locale 192.168.100.0/24 spento"
+    ;;
+esac
+
+MIRROR_UPLINK_FORCE_MODE="$MODE" "$SCRIPT_DIR/mirror_network_apply_uplink.sh" \
+  || mirror_pi_warn "aggiornamento NAT uplink non riuscito"
 
 ensure_emergency_wifi
 mirror_pi_write_mode_state "$MODE"

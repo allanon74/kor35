@@ -1,0 +1,12 @@
+[Unit]
+Description=KOR35 Mirror - NAT uplink se la modalità è misto
+After=docker.service kor35-mirror-stack.service network.target
+# Al riavvio di Docker le regole FORWARD vengono ricostruite: questo oneshot
+# le rimette se /var/lib/kor35/mirror-network-mode dice misto.
+
+[Service]
+Type=oneshot
+ExecStart=/home/pi/kor35-replica/scripts/mirror_network_apply_uplink.sh
+
+[Install]
+WantedBy=multi-user.target docker.service

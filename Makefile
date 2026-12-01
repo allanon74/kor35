@@ -106,6 +106,7 @@ help:
 	@echo "    sudo make mirror-reinstall-units ENV=mirror   # solo unit systemd da repo"
 	@echo "    sudo make mirror-ensure-emergency-wifi ENV=mirror   # riaccende Pi_Emergenza"
 	@echo "    sudo make mirror-network-mode MIRROR_NETWORK_MODE=event"
+	@echo "    sudo make mirror-network-mode MIRROR_NETWORK_MODE=misto   # Omada + Internet console"
 	@echo "  Da PC dev (SSH → kor35-mirror, porta 10022):"
 	@echo "    make mirror-pi-check"
 	@echo "    make mirror-pi-pull"

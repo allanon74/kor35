@@ -134,9 +134,10 @@ Opzioni `seed-componenti-nave`:
 | `sudo make mirror-install-network MIRROR_NETWORK_AUTO_BOOT=0` | Solo install unit |
 | `sudo make mirror-reinstall-units ENV=mirror` | Reinstalla solo le unit systemd da repo |
 | `sudo make mirror-ensure-emergency-wifi ENV=mirror` | Riaccende hotspot `Pi_Emergenza` |
-| `sudo make mirror-network-mode MIRROR_NETWORK_MODE=event` | Switch router/event/auto |
+| `sudo make mirror-network-mode MIRROR_NETWORK_MODE=event` | Switch router/event/misto/auto |
 
-`MIRROR_NETWORK_MODE`: `router` | `event` | `auto`  
+`MIRROR_NETWORK_MODE`: `router` | `event` | `misto` | `auto`  
+Dalla WiFi `Pi_Emergenza` si può cambiare modalità senza SSH: `http://10.42.0.1:8095/` o `http://pi.local/`.  
 `MIRROR_NETWORK_AUTO_BOOT=0` — preserva hotspot NetworkManager `Hotspot-Emergenza`.
 
 ---

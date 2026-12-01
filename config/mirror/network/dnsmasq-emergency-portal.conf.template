@@ -1,0 +1,13 @@
+# DNS dell'hotspot NetworkManager (copiato in dnsmasq-shared.d).
+# I probe «captive portal» dei telefoni aprono il pannello modalità sul Pi.
+# Non tocca la LAN Omada: vale solo per la rete condivisa del WiFi staff.
+
+address=/connectivitycheck.gstatic.com/@EMERGENCY_WIFI_IP@
+address=/connectivitycheck.android.com/@EMERGENCY_WIFI_IP@
+address=/clients3.google.com/@EMERGENCY_WIFI_IP@
+address=/captive.apple.com/@EMERGENCY_WIFI_IP@
+address=/www.msftconnecttest.com/@EMERGENCY_WIFI_IP@
+address=/ipv6.msftconnecttest.com/@EMERGENCY_WIFI_IP@
+address=/detectportal.firefox.com/@EMERGENCY_WIFI_IP@
+address=/neverssl.com/@EMERGENCY_WIFI_IP@
+address=/pi.local/@EMERGENCY_WIFI_IP@

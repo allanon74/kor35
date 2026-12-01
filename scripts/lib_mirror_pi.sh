@@ -27,6 +27,11 @@ mirror_pi_load_config() {
   INTERNET_CHECK_URL="${INTERNET_CHECK_URL:-https://www.kor35.it/api/healthz/}"
   INTERNET_CHECK_TIMEOUT_SEC="${INTERNET_CHECK_TIMEOUT_SEC:-8}"
   COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-kor35-replica}"
+  # Uplink WAN per la modalità misto (vuoto = rileva telefono USB / default route).
+  MIRROR_UPLINK_INTERFACE="${MIRROR_UPLINK_INTERFACE:-}"
+  EMERGENCY_PORTAL_PORT="${EMERGENCY_PORTAL_PORT:-8095}"
+  MIRROR_PANEL_PIN="${MIRROR_PANEL_PIN:-}"
+  MIRROR_NET_SYSFS="${MIRROR_NET_SYSFS:-/sys/class/net}"
 
   if [ -f "$config_file" ]; then
     # shellcheck disable=SC1090
@@ -274,4 +279,216 @@ mirror_pi_emergency_wifi_up() {
     return 0
   fi
   return 1
+}
+
+mirror_pi_reload_frontend_nginx() {
+  if docker ps --format '{{.Names}}' 2>/dev/null | grep -q 'kor35_mirror_frontend'; then
+    (
+      cd "$(mirror_pi_compose_dir)"
+      export COMPOSE_PROJECT_NAME
+      export KOR35_BACKEND_ENV_FILE
+      docker compose -f compose.base.yml -f compose.mirror.yml exec -T frontend nginx -s reload
+    ) || mirror_pi_warn "reload nginx fallito (container frontend non pronto?)"
+  fi
+}
+
+# Interfaccia con un indirizzo IPv4 (usa `ip` dal PATH, così i test possono sostituirlo).
+mirror_pi_iface_has_ipv4() {
+  local iface="$1"
+  [ -n "$iface" ] || return 1
+  ip -4 -o addr show dev "$iface" 2>/dev/null | grep -q ' inet '
+}
+
+# WAN da condividere in modalità misto: telefono USB, dongle, o default route
+# che non sia la LAN Omada né il WiFi staff.
+mirror_pi_detect_uplink() {
+  local lan="${1:-${EVENT_LAN_INTERFACE:-eth0}}"
+  local emergency="${2:-${EMERGENCY_WIFI_INTERFACE:-wlan0}}"
+  local explicit="${MIRROR_UPLINK_INTERFACE:-}"
+  local dev name sysfs
+
+  if [ -n "$explicit" ] && [ "$explicit" != "$lan" ] && [ "$explicit" != "$emergency" ]; then
+    if mirror_pi_iface_has_ipv4 "$explicit"; then
+      printf '%s\n' "$explicit"
+      return 0
+    fi
+  fi
+
+  dev="$(
+    ip -4 route show default 2>/dev/null \
+      | awk '{for (i = 1; i <= NF; i++) if ($i == "dev") { print $(i + 1); exit }}' \
+      | head -n 1 || true
+  )"
+  if [ -n "$dev" ] && [ "$dev" != "$lan" ] && [ "$dev" != "$emergency" ]; then
+    case "$dev" in
+      lo|docker*|br-*|veth*|tun*|wg*|tailscale*|nm-*) ;;
+      *)
+        if mirror_pi_iface_has_ipv4 "$dev"; then
+          printf '%s\n' "$dev"
+          return 0
+        fi
+        ;;
+    esac
+  fi
+
+  sysfs="${MIRROR_NET_SYSFS:-/sys/class/net}"
+  for name in "$sysfs"/*; do
+    [ -e "$name" ] || continue
+    name="$(basename "$name")"
+    case "$name" in
+      lo|docker*|br-*|veth*|tun*|wg*|tailscale*|"$lan"|"$emergency") continue ;;
+    esac
+    case "$name" in
+      usb*|enx*|wwan*|rndis*)
+        if mirror_pi_iface_has_ipv4 "$name"; then
+          printf '%s\n' "$name"
+          return 0
+        fi
+        ;;
+    esac
+  done
+  return 1
+}
+
+mirror_pi_uplink_nat_clear() {
+  if ! command -v iptables >/dev/null 2>&1; then
+    return 0
+  fi
+  iptables -t nat -F KOR35_MISTO 2>/dev/null || true
+  iptables -F KOR35_MISTO_FWD 2>/dev/null || true
+}
+
+mirror_pi_uplink_nat_active() {
+  command -v iptables >/dev/null 2>&1 || return 1
+  iptables -t nat -S KOR35_MISTO 2>/dev/null | grep -q MASQUERADE
+}
+
+# Condivide la subnet evento verso l'uplink. Le catene restano anche se vuote,
+# così un nuovo apply non duplica i jump.
+mirror_pi_uplink_nat_apply() {
+  local uplink="$1"
+  local lan="$2"
+  local cidr="${EVENT_LAN_IP}/${EVENT_LAN_CIDR}"
+
+  if [ -z "$uplink" ] || [ -z "$lan" ]; then
+    mirror_pi_err "NAT: uplink o LAN mancante"
+    return 1
+  fi
+  if ! command -v iptables >/dev/null 2>&1; then
+    mirror_pi_warn "iptables assente: NAT uplink non applicato"
+    return 1
+  fi
+  sysctl -w net.ipv4.ip_forward=1 >/dev/null 2>&1 || true
+
+  iptables -t nat -N KOR35_MISTO 2>/dev/null || true
+  iptables -t nat -F KOR35_MISTO
+  if ! iptables -t nat -C POSTROUTING -j KOR35_MISTO 2>/dev/null; then
+    iptables -t nat -A POSTROUTING -j KOR35_MISTO
+  fi
+  iptables -t nat -A KOR35_MISTO -s "$cidr" -o "$uplink" -j MASQUERADE
+
+  iptables -N KOR35_MISTO_FWD 2>/dev/null || true
+  iptables -F KOR35_MISTO_FWD
+  if ! iptables -C FORWARD -j KOR35_MISTO_FWD 2>/dev/null; then
+    iptables -I FORWARD 1 -j KOR35_MISTO_FWD
+  fi
+  iptables -A KOR35_MISTO_FWD -i "$lan" -o "$uplink" -j ACCEPT
+  if ! iptables -A KOR35_MISTO_FWD -i "$uplink" -o "$lan" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT 2>/dev/null; then
+    iptables -A KOR35_MISTO_FWD -i "$uplink" -o "$lan" -m state --state RELATED,ESTABLISHED -j ACCEPT
+  fi
+  if iptables -nL DOCKER-USER >/dev/null 2>&1; then
+    if ! iptables -C DOCKER-USER -j KOR35_MISTO_FWD 2>/dev/null; then
+      iptables -I DOCKER-USER 1 -j KOR35_MISTO_FWD
+    fi
+  fi
+  mirror_pi_log "NAT misto: ${cidr} (${lan}) → ${uplink}"
+}
+
+mirror_pi_render_dhcp_conf() {
+  local mode="$1"
+  local template dst src
+  case "$mode" in
+    misto) template="dnsmasq-misto.conf.template" ;;
+    *) template="dnsmasq-event.conf.template" ;;
+  esac
+  src="${KOR35_REPO_PATH}/config/mirror/network/${template}"
+  dst="${KOR35_DHCP_CONF:-/etc/kor35/dnsmasq-event.conf}"
+  if [ ! -f "$src" ]; then
+    mirror_pi_err "template DHCP mancante: $src"
+    return 1
+  fi
+  mkdir -p "$(dirname "$dst")"
+  mirror_pi_render_template "$src" "$dst"
+  mirror_pi_log "DHCP/DNS (${mode}): ${dst}"
+}
+
+mirror_pi_portal_token_file() {
+  printf '%s\n' "${KOR35_PORTAL_TOKEN_FILE:-/etc/kor35/mirror-portal.token}"
+}
+
+mirror_pi_ensure_portal_token() {
+  local token_file
+  token_file="$(mirror_pi_portal_token_file)"
+  mkdir -p "$(dirname "$token_file")"
+  if [ ! -s "$token_file" ]; then
+    if command -v openssl >/dev/null 2>&1; then
+      openssl rand -hex 24 >"$token_file"
+    else
+      python3 -c 'import secrets; print(secrets.token_hex(24), end="")' >"$token_file"
+    fi
+    chmod 600 "$token_file"
+  fi
+  tr -d '[:space:]' <"$token_file"
+}
+
+mirror_pi_emergency_subnet() {
+  python3 - "$EMERGENCY_WIFI_IP" "$EMERGENCY_WIFI_CIDR" <<'PY'
+import ipaddress
+import sys
+print(ipaddress.ip_network(f"{sys.argv[1]}/{sys.argv[2]}", strict=False))
+PY
+}
+
+mirror_pi_render_emergency_portal_nginx() {
+  local token="$1"
+  local src dst subnet
+  src="${KOR35_REPO_PATH}/config/docker/nginx-docker/nginx_conf/mirror-emergency-portal.conf.example"
+  dst="${KOR35_REPO_PATH}/config/docker/nginx-docker/nginx_conf/mirror-emergency-portal.conf"
+  if [ ! -f "$src" ]; then
+    mirror_pi_warn "template portale nginx mancante: $src"
+    return 0
+  fi
+  subnet="$(mirror_pi_emergency_subnet)"
+  sed \
+    -e "s|@EMERGENCY_WIFI_IP@|${EMERGENCY_WIFI_IP}|g" \
+    -e "s|@EMERGENCY_SUBNET@|${subnet}|g" \
+    -e "s|@EMERGENCY_PORTAL_PORT@|${EMERGENCY_PORTAL_PORT:-8095}|g" \
+    -e "s|@PORTAL_TOKEN@|${token}|g" \
+    "$src" >"$dst"
+  mirror_pi_log "Vhost portale emergenza: ${dst}"
+}
+
+mirror_pi_install_emergency_dns_hijack() {
+  local dir="/etc/NetworkManager/dnsmasq-shared.d"
+  local src="${KOR35_REPO_PATH}/config/mirror/network/dnsmasq-emergency-portal.conf.template"
+  mkdir -p "$dir"
+  if [ ! -f "$src" ]; then
+    mirror_pi_warn "template DNS captive mancante: $src"
+    return 0
+  fi
+  mirror_pi_render_template "$src" "${dir}/kor35-emergency.conf"
+  mirror_pi_log "DNS captive hotspot: ${dir}/kor35-emergency.conf"
+}
+
+mirror_pi_install_misto_dispatcher() {
+  local src="${KOR35_REPO_PATH}/config/mirror/network/nm-dispatcher-kor35-misto.sh"
+  local dst="/etc/NetworkManager/dispatcher.d/90-kor35-misto"
+  if [ ! -f "$src" ]; then
+    mirror_pi_warn "dispatcher misto mancante: $src"
+    return 0
+  fi
+  mkdir -p /etc/NetworkManager/dispatcher.d
+  sed "s|/home/pi/kor35-replica|${KOR35_REPO_PATH}|g" "$src" >"$dst"
+  chmod 755 "$dst"
+  mirror_pi_log "Dispatcher uplink: ${dst}"
 }

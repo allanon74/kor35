@@ -7,7 +7,7 @@ set -euo pipefail
 #   ./scripts/mirror_pi_remote.sh check
 #   ./scripts/mirror_pi_remote.sh pull
 #   ./scripts/mirror_pi_remote.sh install-network [--no-auto-mode]
-#   ./scripts/mirror_pi_remote.sh network-mode --mode router|event|auto
+#   ./scripts/mirror_pi_remote.sh network-mode --mode router|event|misto|auto
 #   ./scripts/mirror_pi_remote.sh install-noip
 #   ./scripts/mirror_pi_remote.sh configure [--mode router] [--no-auto-mode] [--no-git-pull]
 #
@@ -110,7 +110,7 @@ case "$ACTION" in
     ;;
   network-mode)
     if [ -z "$NETWORK_MODE" ]; then
-      echo "Specificare --mode router|event|auto (o MIRROR_NETWORK_MODE=...)" >&2
+      echo "Specificare --mode router|event|misto|auto (o MIRROR_NETWORK_MODE=...)" >&2
       exit 1
     fi
     mirror_ssh_require_connection
