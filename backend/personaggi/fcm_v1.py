@@ -144,25 +144,35 @@ def send_fcm_v1(
         },
         method="POST",
     )
-    try:
-        with urlrequest.urlopen(req, timeout=8) as resp:
-            if 200 <= getattr(resp, "status", 200) < 300:
-                return True, None
-            return False, f"status_{getattr(resp, 'status', '?')}"
-    except HTTPError as exc:
-        err_code = None
+    from personaggi.outbound_net import run_bounded
+
+    def _call():
         try:
-            err_body = exc.read().decode("utf-8", errors="replace")
-            parsed = json.loads(err_body) if err_body else {}
-            err_code = (
-                (parsed.get("error") or {}).get("status")
-                or (parsed.get("error") or {}).get("message")
-                or str(exc.code)
-            )
-        except Exception:
-            err_code = str(exc.code)
-        return False, str(err_code)
-    except URLError as exc:
-        return False, f"url_error:{exc}"
-    except Exception as exc:
-        return False, str(exc)
+            with urlrequest.urlopen(req, timeout=4) as resp:
+                if 200 <= getattr(resp, "status", 200) < 300:
+                    return True, None
+                return False, f"status_{getattr(resp, 'status', '?')}"
+        except HTTPError as exc:
+            err_code = None
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                parsed = json.loads(err_body) if err_body else {}
+                err_code = (
+                    (parsed.get("error") or {}).get("status")
+                    or (parsed.get("error") or {}).get("message")
+                    or str(exc.code)
+                )
+            except Exception:
+                err_code = str(exc.code)
+            return False, str(err_code)
+        except URLError as exc:
+            return False, f"url_error:{exc}"
+        except Exception as exc:
+            return False, str(exc)
+
+    value, err = run_bounded(_call, 5.0)
+    if err is not None:
+        return False, f"timeout:{err}"
+    if value is None:
+        return False, "empty"
+    return value

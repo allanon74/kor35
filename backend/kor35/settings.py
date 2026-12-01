@@ -496,6 +496,13 @@ else:
 TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", default="")
 TELEGRAM_BOT_USERNAME = env("TELEGRAM_BOT_USERNAME", default="").lstrip("@")
 
+# Canali che escono su Internet (Telegram, email, FCM, web push).
+# auto: se il Pi non ha una rotta, non li chiama — l'invio messaggi non aspetta i timeout.
+# on = prova sempre, off = non provarli mai.
+KOR35_OUTBOUND_NOTIFY = env("KOR35_OUTBOUND_NOTIFY", default="auto").strip().lower()
+# Il salvataggio di un messaggio non aspetta i canali esterni: partono dopo il commit.
+KOR35_NOTIFY_ASYNC = env.bool("KOR35_NOTIFY_ASYNC", default=True)
+
 
 # admin_interface settings
 X_FRAME_OPTIONS = "SAMEORIGIN"

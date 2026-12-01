@@ -119,7 +119,11 @@ def invia_notifica_messaggio(sender, instance, created, **kwargs):
 
     # --- 2. Notifiche (web push / Telegram / email secondo preferenze) ---
     try:
-        from personaggi.notify import notify_user, notify_users, notify_user_ids
+        from personaggi.notify import (
+            schedule_notify_user,
+            schedule_notify_user_ids,
+            schedule_notify_users,
+        )
 
         head = instance.titolo or "Nuovo messaggio"
         body = _strip_html_preview(instance.testo) or "Nuovo messaggio su KOR-35"
@@ -128,7 +132,7 @@ def invia_notifica_messaggio(sender, instance, created, **kwargs):
         if instance.tipo_messaggio == Messaggio.TIPO_INDIVIDUALE and instance.destinatario_personaggio:
             user = instance.destinatario_personaggio.proprietario
             if user:
-                notify_user(user, category="messaggi", head=head, body=body, url=url)
+                schedule_notify_user(user, category="messaggi", head=head, body=body, url=url)
 
         elif instance.tipo_messaggio == Messaggio.TIPO_GRUPPO and instance.destinatario_gruppo:
             mittente_user_id = None
@@ -141,17 +145,17 @@ def invia_notifica_messaggio(sender, instance, created, **kwargs):
                 for pg in instance.destinatario_gruppo.membri.select_related("proprietario").all()
                 if pg.proprietario and pg.proprietario_id != mittente_user_id
             ]
-            notify_users(users, category="messaggi", head=head, body=body, url=url)
+            schedule_notify_users(users, category="messaggi", head=head, body=body, url=url)
 
         elif instance.tipo_messaggio == Messaggio.TIPO_BROADCAST:
             campagna = instance.campagna
             qs = User.objects.all()
             if campagna:
                 qs = qs.filter(personaggi__campagna=campagna).distinct()
-            notify_users(qs, category="in_game", head=head, body=body, url=url)
+            schedule_notify_users(qs, category="in_game", head=head, body=body, url=url)
 
         elif instance.tipo_messaggio == Messaggio.TIPO_STAFF or instance.is_staff_message:
-            notify_user_ids(
+            schedule_notify_user_ids(
                 _campaign_staff_user_ids(instance.campagna),
                 category="staff",
                 head=head,

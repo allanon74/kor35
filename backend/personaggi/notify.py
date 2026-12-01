@@ -6,16 +6,20 @@ Rispetta `NotificaPreferenze` (default: web push on, Telegram/email off).
 from __future__ import annotations
 
 import logging
+import sys
+import threading
 from typing import Iterable
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.mail import send_mail
+from django.db import connections, transaction
 
 from personaggi.models import (
     NOTIFICA_CATEGORIE,
     NotificaPreferenze,
 )
+from personaggi.outbound_net import external_channels_allowed, run_bounded
 
 logger = logging.getLogger(__name__)
 
@@ -49,20 +53,120 @@ def notify_user(
     """Invia sui canali abilitati. Ritorna il numero di tentativi (non necessariamente consegnati)."""
     if not user or category not in NOTIFICA_CATEGORIE:
         return 0
+    if not external_channels_allowed():
+        return 0
     prefs = get_or_create_preferenze(user)
     attempts = 0
-    if prefs.is_enabled("webpush", category):
+    if prefs.is_enabled("webpush", category) and external_channels_allowed():
         attempts += _send_webpush(
             user, head=head, body=body, url=url, category=category, extra=extra
         )
-        attempts += _send_fcm(
-            user, head=head, body=body, url=url, category=category, extra=extra
-        )
-    if prefs.is_enabled("telegram", category) and prefs.telegram_chat_id:
+        if external_channels_allowed():
+            attempts += _send_fcm(
+                user, head=head, body=body, url=url, category=category, extra=extra
+            )
+    if (
+        prefs.is_enabled("telegram", category)
+        and prefs.telegram_chat_id
+        and external_channels_allowed()
+    ):
         attempts += _send_telegram(prefs.telegram_chat_id, head=head, body=body)
-    if prefs.is_enabled("email", category) and (user.email or "").strip():
+    if (
+        prefs.is_enabled("email", category)
+        and (user.email or "").strip()
+        and external_channels_allowed()
+    ):
         attempts += _send_email(user, head=head, body=body)
     return attempts
+
+
+def _notify_inline() -> bool:
+    """Nei test resta sincrono. In esercizio il salvataggio del messaggio non aspetta la rete."""
+    if "test" in sys.argv:
+        return True
+    return not getattr(settings, "KOR35_NOTIFY_ASYNC", True)
+
+
+def _spawn_notify(fn) -> None:
+    def _run() -> None:
+        try:
+            fn()
+        except Exception:
+            logger.exception("Notifica esterna in background fallita")
+        finally:
+            connections.close_all()
+
+    threading.Thread(target=_run, name="kor35-notify", daemon=True).start()
+
+
+def schedule_notify_user(
+    user,
+    *,
+    category: str,
+    head: str,
+    body: str,
+    url: str = "/",
+    extra: dict | None = None,
+) -> int:
+    """Come notify_user, ma dopo il commit e senza bloccare la richiesta HTTP."""
+    if _notify_inline():
+        return notify_user(
+            user, category=category, head=head, body=body, url=url, extra=extra
+        )
+
+    def _job() -> None:
+        notify_user(user, category=category, head=head, body=body, url=url, extra=extra)
+
+    transaction.on_commit(lambda: _spawn_notify(_job))
+    return 0
+
+
+def schedule_notify_users(
+    users: Iterable,
+    *,
+    category: str,
+    head: str,
+    body: str,
+    url: str = "/",
+    extra: dict | None = None,
+) -> int:
+    if _notify_inline():
+        return notify_users(
+            users, category=category, head=head, body=body, url=url, extra=extra
+        )
+    pending = list(users)
+
+    def _job() -> None:
+        notify_users(
+            pending, category=category, head=head, body=body, url=url, extra=extra
+        )
+
+    transaction.on_commit(lambda: _spawn_notify(_job))
+    return 0
+
+
+def schedule_notify_user_ids(
+    user_ids: Iterable,
+    *,
+    category: str,
+    head: str,
+    body: str,
+    url: str = "/",
+    extra: dict | None = None,
+) -> int:
+    if _notify_inline():
+        return notify_user_ids(
+            user_ids, category=category, head=head, body=body, url=url, extra=extra
+        )
+    pending = list(user_ids)
+
+    def _job() -> None:
+        notify_user_ids(
+            pending, category=category, head=head, body=body, url=url, extra=extra
+        )
+
+    transaction.on_commit(lambda: _spawn_notify(_job))
+    return 0
 
 
 def notify_users(
@@ -138,12 +242,20 @@ def _send_webpush(
             "category": category,
         }
         payload.update(_stringify_extra(extra))
-        send_user_notification(
-            user=user,
-            payload=payload,
-            ttl=86400,
-        )
-        return 1
+
+        def _do() -> int:
+            send_user_notification(
+                user=user,
+                payload=payload,
+                ttl=86400,
+            )
+            return 1
+
+        value, err = run_bounded(_do, 5.0)
+        if err is not None:
+            logger.warning("Web push fallita per user=%s: %s", getattr(user, "pk", None), err)
+            return 0
+        return int(value or 0)
     except Exception as exc:
         logger.warning("Web push fallita per user=%s: %s", getattr(user, "pk", None), exc)
         return 0
@@ -297,7 +409,7 @@ def _send_email(user, *, head: str, body: str) -> int:
     addr = (user.email or "").strip()
     if not addr:
         return 0
-    try:
+    def _do() -> int:
         send_mail(
             subject=f"[KOR35] {head}",
             message=(body or "").strip() or head,
@@ -306,6 +418,13 @@ def _send_email(user, *, head: str, body: str) -> int:
             fail_silently=True,
         )
         return 1
+
+    try:
+        value, err = run_bounded(_do, 8.0)
+        if err is not None:
+            logger.warning("Email notifica fallita per user=%s: %s", getattr(user, "pk", None), err)
+            return 0
+        return int(value or 0)
     except Exception as exc:
         logger.warning("Email notifica fallita per user=%s: %s", getattr(user, "pk", None), exc)
         return 0

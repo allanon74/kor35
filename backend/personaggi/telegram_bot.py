@@ -61,6 +61,10 @@ def process_telegram_updates() -> dict:
     """Consuma getUpdates e collega/scollega account. Ritorna stats per i log."""
     if not telegram_configured():
         return {"processed": 0, "linked": 0, "unlinked": 0}
+    from personaggi.outbound_net import external_channels_allowed
+
+    if not external_channels_allowed():
+        return {"processed": 0, "linked": 0, "unlinked": 0, "skipped": "offline"}
     offset = cache.get(OFFSET_CACHE_KEY)
     params = {"timeout": 0, "allowed_updates": json.dumps(["message"])}
     if offset:
@@ -186,8 +190,17 @@ def _api(method: str, payload=None, *, http_get: bool = False):
                 data=body,
                 headers={"Content-Type": "application/json"},
             )
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        from personaggi.outbound_net import run_bounded
+
+        def _call():
+            with urllib.request.urlopen(req, timeout=4) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+
+        value, err = run_bounded(_call, 4.0)
+        if err is not None:
+            logger.warning("Telegram API %s fallita: %s", method, err)
+            return None
+        return value
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError, OSError) as exc:
         logger.warning("Telegram API %s fallita: %s", method, exc)
         return None
