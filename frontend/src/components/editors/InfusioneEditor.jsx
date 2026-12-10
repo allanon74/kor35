@@ -24,8 +24,9 @@ import {
   serializeBonusContestuali,
 } from '../../lib/bonusContesto';
 import { caratteristichePersonaggio } from '../../lib/caratteristicheScheda';
+import { messaggioErroreEditorTecnica } from '../../lib/bozzaPropostaStaff';
 
-const InfusioneEditor = ({ onBack, onCancel, onSave, onLogout, initialData = null }) => {
+const InfusioneEditor = ({ onBack, onCancel, onSave, onSaveDraft, onLogout, initialData = null }) => {
   const { punteggiList } = useCharacter();
   const [statsOptions, setStatsOptions] = useState([]);
   const allBodySlots = getBodySlots();
@@ -220,6 +221,12 @@ const InfusioneEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
         bonus_caratteristica_contestuali: serializeBonusContestuali(formData.bonus_caratteristica_contestuali),
         abilita_conferite: serializeAbilitaConferite(formData.abilita_conferite),
       };
+
+      if (mode === 'save_draft') {
+        await onSaveDraft(dataToSend);
+        setStatus({ type: 'success', message: 'Bozza salvata sulla proposta. Non è acquistabile e si riapre solo da qui.' });
+        return;
+      }
       
       if (onSave) {
         // APPROVAL MODE
@@ -246,7 +253,7 @@ const InfusioneEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
       }
     } catch (e) {
       console.error(e);
-      setStatus({ type: 'error', message: `Errore salvataggio: ${e.message || 'Controlla i dati.'}` });
+      setStatus(messaggioErroreEditorTecnica(e, 'Controlla i dati.'));
     } finally {
       setSaving(false);
     }
@@ -290,6 +297,7 @@ const InfusioneEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
             onSaveAndContinue={onSave ? null : () => handleSave('save_continue')}
             onSaveAsNew={onSave || !formData.id ? null : () => handleSave('save_as_new')}
             onSaveAndNew={onSave ? null : () => handleSave('save_new_blank')}
+            onSaveDraft={onSaveDraft ? () => handleSave('save_draft') : null}
             onCancel={handleClose}
             saving={saving}
             saveLabel={onSave ? 'Approva e crea' : 'Salva tecnica'}

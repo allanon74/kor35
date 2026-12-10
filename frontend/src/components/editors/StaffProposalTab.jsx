@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import { createPortal } from 'react-dom';
-import { staffGetProposteInValutazione, staffRifiutaProposta, staffApprovaProposta, staffRegistraNotaProposta, getEventi } from '../../api';
+import { staffGetProposteInValutazione, staffRifiutaProposta, staffApprovaProposta, staffSalvaBozzaProposta, staffRegistraNotaProposta, getEventi } from '../../api';
 import { Eye, X, Check, ClipboardCheck, AlertCircle } from 'lucide-react';
 import RichTextEditor from '../RichTextEditor';
 import RichHtml from '../RichHtml';
@@ -24,6 +24,8 @@ import {
   scrollStaffMainToTop,
 } from '../../staff/StaffToolShell';
 import { UiEmptyState } from '../ui/AsyncState';
+import CreditiPropostaScelta from './CreditiPropostaScelta';
+import { creditiInsufficientiDaErrore, datiEditorDaProposta, haBozzaStaff } from '../../lib/bozzaPropostaStaff';
 
 function getPgName(p) {
   if (p?.personaggio_nome) return p.personaggio_nome;
@@ -59,6 +61,15 @@ function PersonaggioConGiocatore({ proposal, nameClass = 'font-bold text-white b
   );
 }
 
+function BozzaStaffBadge({ proposal }) {
+  if (!haBozzaStaff(proposal)) return null;
+  return (
+    <span className="inline-flex items-center px-2 py-1 rounded text-[10px] font-black tracking-wider uppercase border bg-amber-900/40 text-amber-200 border-amber-600">
+      Bozza staff
+    </span>
+  );
+}
+
 function TipoBadge({ tipo }) {
   return (
     <span className={`inline-flex items-center px-2 py-1 rounded text-[10px] font-black tracking-wider uppercase border ${tipoBadgeClass(tipo)}`}>
@@ -77,6 +88,8 @@ const StaffProposalTab = ({ onLogout }) => {
     const [confirmRejectOpen, setConfirmRejectOpen] = useState(false);
     const [eventiOpts, setEventiOpts] = useState([]);
     const [taskEventoId, setTaskEventoId] = useState(null);
+    const [creditGate, setCreditGate] = useState(null);
+    const [creditBusy, setCreditBusy] = useState(false);
 
     const loadProposals = useCallback(async () => {
         setLoading(true);
@@ -129,6 +142,7 @@ const StaffProposalTab = ({ onLogout }) => {
     };
 
     const handleBack = useCallback(() => {
+        setCreditGate(null);
         setSelectedProposal(null);
         setViewMode('list');
     }, []);
@@ -150,45 +164,86 @@ const StaffProposalTab = ({ onLogout }) => {
         scrollStaffMainToTop();
     };
 
-    const editorInitialData = useMemo(() => {
-        if (!selectedProposal) return {};
-        const p = selectedProposal;
+    const editorInitialData = useMemo(
+        () => (selectedProposal ? datiEditorDaProposta(selectedProposal, staffNotes) : {}),
+        [selectedProposal, staffNotes],
+    );
 
-        const cleanComponenti = (p.componenti || []).map(c => ({
-            caratteristica: (c.caratteristica && typeof c.caratteristica === 'object') ? c.caratteristica.id : c.caratteristica,
-            valore: c.valore
-        }));
-
-        return {
-            nome: p.nome,
-            descrizione: p.descrizione,
-            testo: p.descrizione,
-            aura_richiesta: (p.aura && typeof p.aura === 'object') ? p.aura.id : p.aura,
-            livello: p.livello,
-            liv: p.livello_proposto || p.livello || 1,
-            mattoni_generici: p.mattoni_generici || 0,
-            componenti: cleanComponenti,
-            prerequisiti: p.prerequisiti || "",
-            svolgimento: p.svolgimento || "",
-            effetto: p.effetto || "",
-            note_staff: staffNotes
-        };
-    }, [selectedProposal, staffNotes]);
-
-    const handleFinalizeApproval = async (finalData) => {
+    const handleFinalizeApproval = async (finalData, { consentiPassivo = false } = {}) => {
+        const body = { ...finalData, note_staff: staffNotes };
+        if (consentiPassivo) body.consenti_passivo = true;
         try {
-            finalData.note_staff = staffNotes;
-            await staffApprovaProposta(selectedProposal.id, finalData, onLogout);
-            setFeedback({ type: 'success', message: 'Tecnica approvata e creata con successo.' });
+            const result = await staffApprovaProposta(selectedProposal.id, body, onLogout);
+            setCreditGate(null);
+            const message = result?.passivo
+                ? `Tecnica creata. ${getPgName(selectedProposal)} è in passivo (${result.saldo} CR).`
+                : 'Tecnica approvata e creata con successo.';
+            setFeedback({ type: 'success', message });
             handleBack();
             setTimeout(() => {
                 loadProposals();
             }, 300);
         } catch (err) {
+            const gate = creditiInsufficientiDaErrore(err);
+            if (gate && !consentiPassivo) {
+                setCreditGate({ payload: body, ...gate });
+                const segnalato = new Error(gate.message || 'Crediti insufficienti');
+                segnalato.data = err.data || { code: 'crediti_insufficienti' };
+                throw segnalato;
+            }
             console.error("Errore Approvazione:", err);
-            const errorMsg = err.response?.data?.error || err.message || "Errore sconosciuto";
+            const errorMsg = err.data?.error || err.response?.data?.error || err.message || "Errore sconosciuto";
             setFeedback({ type: 'error', message: `Errore durante l'approvazione: ${errorMsg}` });
+            setCreditGate(null);
             throw err;
+        }
+    };
+
+    const handleSaveDraft = async (finalData) => {
+        const aggiornata = await staffSalvaBozzaProposta(
+            selectedProposal.id,
+            { ...finalData, note_staff: staffNotes },
+            onLogout,
+        );
+        setSelectedProposal(aggiornata);
+        setProposals((prev) => prev.map((p) => (p.id === aggiornata.id ? { ...p, ...aggiornata } : p)));
+        setCreditGate(null);
+        setFeedback({
+            type: 'success',
+            message: 'Bozza salvata. Resta appesa a questa proposta: non è acquistabile e si riapre solo da qui.',
+        });
+    };
+
+    const handleScartaCompilazione = () => {
+        setCreditGate(null);
+        setViewMode('detail');
+        setFeedback({
+            type: 'error',
+            message: 'Modifiche scartate. Il lavoro di questa compilazione è perso. La proposta resta in valutazione.',
+        });
+    };
+
+    const handlePassivo = async () => {
+        if (!creditGate?.payload) return;
+        setCreditBusy(true);
+        try {
+            await handleFinalizeApproval(creditGate.payload, { consentiPassivo: true });
+        } catch {
+            // Il messaggio è già nel feedback dell'editor o della scheda.
+        } finally {
+            setCreditBusy(false);
+        }
+    };
+
+    const handleBozzaDaGate = async () => {
+        if (!creditGate?.payload) return;
+        setCreditBusy(true);
+        try {
+            await handleSaveDraft(creditGate.payload);
+        } catch (err) {
+            setFeedback({ type: 'error', message: `Errore nel salvataggio della bozza: ${err.message}` });
+        } finally {
+            setCreditBusy(false);
         }
     };
 
@@ -250,6 +305,7 @@ const StaffProposalTab = ({ onLogout }) => {
                           <PersonaggioConGiocatore proposal={p} />
                           <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <TipoBadge tipo={p.tipo} />
+                            <BozzaStaffBadge proposal={p} />
                             <span className="text-sm text-white font-medium break-words min-w-0">{p.nome}</span>
                           </div>
                           <button
@@ -282,7 +338,12 @@ const StaffProposalTab = ({ onLogout }) => {
                                     <td className="px-6 py-4">
                                         <TipoBadge tipo={p.tipo} />
                                     </td>
-                                    <td className="px-6 py-4 text-white font-medium break-words">{p.nome}</td>
+                                    <td className="px-6 py-4 text-white font-medium break-words">
+                                        <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                            <span className="break-words min-w-0">{p.nome}</span>
+                                            <BozzaStaffBadge proposal={p} />
+                                        </div>
+                                    </td>
                                     <td className="px-6 py-4 text-right">
                                         <button
                                             type="button"
@@ -308,12 +369,17 @@ const StaffProposalTab = ({ onLogout }) => {
         const commonProps = {
             initialData: editorInitialData,
             onSave: handleFinalizeApproval,
-            onCancel: () => setViewMode('detail'),
+            onSaveDraft: handleSaveDraft,
+            onCancel: () => {
+                setCreditGate(null);
+                setViewMode('detail');
+            },
             onLogout: onLogout,
             isApprovalMode: true
         };
 
         return createPortal(
+            <>
             <div className="fixed inset-0 z-[110] bg-black overflow-y-auto" style={{ height: '100dvh' }}>
                 <div className="p-3 sm:p-6 max-w-7xl mx-auto">
                     <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-4 bg-gray-800 p-3 sm:p-4 rounded-xl border border-gray-700">
@@ -324,12 +390,18 @@ const StaffProposalTab = ({ onLogout }) => {
                             <div className="min-w-0">
                                 <h2 className="text-lg sm:text-xl font-bold text-white break-words">Finalizzazione {selectedProposal.tipo}</h2>
                                 <PersonaggioConGiocatore proposal={selectedProposal} nameClass="text-sm font-semibold text-gray-200 break-words" />
-                                <p className="text-sm text-gray-400 break-words">Modifica se necessario e salva per creare la tecnica effettiva.</p>
+                                <p className="text-sm text-gray-400 break-words">Modifica se necessario e salva per creare la tecnica effettiva. Puoi salvare una bozza e riprenderla solo da questa proposta.</p>
+                                {haBozzaStaff(selectedProposal) ? (
+                                    <p className="text-sm text-amber-200 break-words">C&apos;è una bozza staff: i campi sono quelli dell&apos;ultimo salvataggio.</p>
+                                ) : null}
                             </div>
                         </div>
                         <button
                           type="button"
-                          onClick={() => setViewMode('detail')}
+                          onClick={() => {
+                            setCreditGate(null);
+                            setViewMode('detail');
+                          }}
                           className="min-h-11 bg-gray-700 hover:bg-gray-600 text-white px-4 rounded-lg font-bold text-sm w-full sm:w-auto"
                         >
                           Annulla
@@ -348,7 +420,20 @@ const StaffProposalTab = ({ onLogout }) => {
                         {selectedProposal.tipo === 'CER' && <CerimonialeEditor {...commonProps} />}
                     </div>
                 </div>
-            </div>,
+            </div>
+            <CreditiPropostaScelta
+                open={Boolean(creditGate)}
+                nomePersonaggio={getPgName(selectedProposal)}
+                costo={creditGate?.costo}
+                posseduti={creditGate?.posseduti}
+                passivo={creditGate?.passivo}
+                loading={creditBusy}
+                onContinua={() => setCreditGate(null)}
+                onScarta={handleScartaCompilazione}
+                onBozza={handleBozzaDaGate}
+                onPassivo={handlePassivo}
+            />
+            </>,
             document.body,
         );
     }
@@ -370,6 +455,7 @@ const StaffProposalTab = ({ onLogout }) => {
                         <div className="flex flex-wrap gap-2 mt-1">
                             <span className="text-xs bg-gray-700 px-2 py-0.5 rounded text-gray-300 font-mono">ID: {selectedProposal.id}</span>
                             <span className="text-xs bg-gray-700 px-2 py-0.5 rounded text-gray-300">Livello: {selectedProposal.livello}</span>
+                            <BozzaStaffBadge proposal={selectedProposal} />
                         </div>
                     </div>
                     <button
