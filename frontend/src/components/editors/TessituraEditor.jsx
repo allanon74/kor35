@@ -12,6 +12,7 @@ import ActivationCostInline from './inlines/ActivationCostInline';
 import SezioniCondizionaliEditor from './inlines/SezioniCondizionaliEditor';
 import { staffEditorShellClass, StaffEditorHeader } from '../../staff/StaffToolShell';
 import { caratteristichePersonaggio } from '../../lib/caratteristicheScheda';
+import { messaggioErroreEditorTecnica } from '../../lib/bozzaPropostaStaff';
 
 /** Garantisce che l'abilità già salvata compaia nel select anche se fuori dalla prima pagina API. */
 const mergeAbilitaTemporaneaOption = (rows, selected) => {
@@ -53,7 +54,7 @@ const mergeElementoPrincipaleOption = (rows, selected) => {
   return [{ id, nome, dichiarazione: selected?.dichiarazione || '' }, ...list];
 };
 
-const TessituraEditor = ({ onBack, onCancel, onSave, onLogout, initialData = null }) => {
+const TessituraEditor = ({ onBack, onCancel, onSave, onSaveDraft, onLogout, initialData = null }) => {
   const { punteggiList } = useCharacter();
   const [statsOptions, setStatsOptions] = useState([]);
   const [abilitaOptions, setAbilitaOptions] = useState([]);
@@ -210,6 +211,12 @@ const TessituraEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
         dataToSend.oggetto_runtime_config = null;
       }
       delete dataToSend.oggetto_runtime_config_str;
+
+      if (mode === 'save_draft') {
+        await onSaveDraft(dataToSend);
+        setStatus({ type: 'success', message: 'Bozza salvata sulla proposta. Non è acquistabile e si riapre solo da qui.' });
+        return;
+      }
       
       if (onSave) {
         // APPROVAL MODE
@@ -235,7 +242,7 @@ const TessituraEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
       }
     } catch (e) { 
         console.error(e);
-        setStatus({ type: 'error', message: `Errore salvataggio: ${e.message || 'Errore sconosciuto'}` });
+        setStatus(messaggioErroreEditorTecnica(e));
     } finally {
         setSaving(false);
     }
@@ -274,6 +281,7 @@ const TessituraEditor = ({ onBack, onCancel, onSave, onLogout, initialData = nul
             onSaveAndContinue={onSave ? null : () => handleSave('save_continue')}
             onSaveAsNew={onSave || !formData.id ? null : () => handleSave('save_as_new')}
             onSaveAndNew={onSave ? null : () => handleSave('save_new_blank')}
+            onSaveDraft={onSaveDraft ? () => handleSave('save_draft') : null}
             onCancel={handleClose}
             saving={saving}
             saveLabel={onSave ? 'Approva e crea' : 'Salva'}
