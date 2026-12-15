@@ -6,6 +6,7 @@ import {
 import { plotArchiviato, plotConcluso } from '../lib/plotSelezione';
 import { RichTextViewer } from './RichTextDisplay';
 import EventoPortateSection from './EventoPortateSection';
+import EventoPastiInGameSection from './EventoPastiInGameSection';
 import EventoTasksLivePanel from './EventoTasksLivePanel';
 import ConfirmDialog from './editors/ConfirmDialog';
 import {
@@ -558,6 +559,8 @@ const EventoSection = ({ evento, isMaster, solaLettura = false, canToggleTasks, 
                 onRefresh={onRefresh}
                 onLogout={onLogout}
             />
+
+            <EventoPastiInGameSection evento={evento} onLogout={onLogout} />
 
             {/* SEZIONE PARTECIPANTI (Collassabile) */}
             <div className="border-t border-gray-800/50 pt-4">
