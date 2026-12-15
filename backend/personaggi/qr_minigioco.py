@@ -1053,6 +1053,10 @@ def check_gate_minigioco(
     """
     from .models import MinigiocoQrSession
 
+    # Replay dell'enigma: il QR è già stato "risolto" come pezzo, qui parte l'effetto.
+    if request is not None and getattr(request, "_enigma_replay", False):
+        return None
+
     if bypass_session_id and session_allows_bypass(bypass_session_id, personaggio, qr_code):
         return None
 

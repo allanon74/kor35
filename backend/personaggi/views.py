@@ -1371,6 +1371,29 @@ class QrCodeDetailView(APIView):
         except QrCode.DoesNotExist:
             return Response({"error": "QrCode non trovato."}, status=status.HTTP_404_NOT_FOUND)
 
+        # Enigma: la scansione apre la risoluzione. Durante la cattura di una
+        # sequenza i QR successivi non eseguono il proprio effetto.
+        if not getattr(request, "_enigma_replay", False):
+            from personaggi.enigma_service import intercetta_scansione
+
+            scanner_enigma = None
+            raw_pid_enigma = request.query_params.get("personaggio_id")
+            if raw_pid_enigma not in (None, "") and request.user.is_authenticated:
+                try:
+                    scanner_enigma = Personaggio.objects.filter(
+                        pk=int(raw_pid_enigma), proprietario=request.user
+                    ).first()
+                except (TypeError, ValueError):
+                    scanner_enigma = None
+            intercetto = intercetta_scansione(qr_code, scanner_enigma)
+            if intercetto is not None:
+                if intercetto.get("blocked"):
+                    return Response(
+                        {"error": intercetto.get("error", "Enigma non disponibile.")},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                return Response(intercetto, status=status.HTTP_200_OK)
+
         from personaggi.contratti_service import risposta_qr_contratto
 
         risposta_contratto = risposta_qr_contratto(qr_code, request)

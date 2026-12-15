@@ -39,6 +39,17 @@ from .views_staff import (
     FormulaSemanticOptionsView,
 )
 from .views_minigioco import MinigiocoQrCompleteView, MinigiocoQrExpireView
+from .views_enigma import (
+    EnigmaAggiungiView,
+    EnigmaAttivaView,
+    EnigmaCercaCatalogoView,
+    EnigmaCercaQrView,
+    EnigmaChiudiView,
+    EnigmaInviaView,
+    EnigmaRimuoviView,
+    EnigmaRiordinaView,
+    EnigmaStaffViewSet,
+)
 
 
 from .views import (AbilViewSet,
@@ -103,6 +114,7 @@ router.register(r'staff/abilita', views_staff.AbilitaStaffViewSet, basename='sta
 router.register(r'staff/tiers', TierStaffViewSet, basename='staff-tiers')
 router.register(r'staff/inventari', views_staff.InventarioStaffViewSet, basename='staff-inventari')
 router.register(r'staff/manifesti', views_staff.ManifestoStaffViewSet, basename='staff-manifesti')
+router.register(r'staff/enigmi', EnigmaStaffViewSet, basename='staff-enigmi')
 router.register(r'staff/nodi', views_staff.NodoStaffViewSet, basename='staff-nodi')
 router.register(r'staff/nodi-reward-config', views_staff.NodoRewardConfigStaffViewSet, basename='staff-nodi-reward-config')
 router.register(r'staff/innesco-timer', views_staff.InnescoTimerStaffViewSet, basename='staff-innesco-timer')
@@ -220,6 +232,14 @@ urlpatterns = [
     # Definisci il nuovo endpoint
     # L'app React chiamerà: /oggetti/api/qrcode/IL-TUO-ID/   
     path('api/qrcode/<str:qrcode_id>/', views.QrCodeDetailView.as_view(), name='api_qrcode_detail'),
+    path('api/staff/enigmi/cerca-qr/', EnigmaCercaQrView.as_view(), name='api_enigma_cerca_qr'),
+    path('api/staff/enigmi/cerca-catalogo/', EnigmaCercaCatalogoView.as_view(), name='api_enigma_cerca_catalogo'),
+    path('api/enigmi/sessione/<uuid:sid>/invia/', EnigmaInviaView.as_view(), name='api_enigma_invia'),
+    path('api/enigmi/sessione/<uuid:sid>/riordina/', EnigmaRiordinaView.as_view(), name='api_enigma_riordina'),
+    path('api/enigmi/sessione/<uuid:sid>/rimuovi/', EnigmaRimuoviView.as_view(), name='api_enigma_rimuovi'),
+    path('api/enigmi/sessione/<uuid:sid>/aggiungi/', EnigmaAggiungiView.as_view(), name='api_enigma_aggiungi'),
+    path('api/enigmi/sessione/<uuid:sid>/chiudi/', EnigmaChiudiView.as_view(), name='api_enigma_chiudi'),
+    path('api/enigmi/sessione/<uuid:sid>/attiva/', EnigmaAttivaView.as_view(), name='api_enigma_attiva'),
     path(
         'api/minigioco/<uuid:session_id>/complete/',
         MinigiocoQrCompleteView.as_view(),

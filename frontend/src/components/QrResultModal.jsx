@@ -5,6 +5,7 @@ import { useCharacter } from './CharacterContext';
 import { useTimers } from '../hooks/useTimers';
 import PropostaEditorModal from './PropostaEditorModal';
 import RichHtml from './RichHtml';
+import EnigmaQrView from './EnigmaQrView';
 import { emitToast } from '../utils/toastBus';
 
 const PersonaggioDuelloQrView = React.lazy(() => import('./PersonaggioDuelloQrView'));
@@ -1112,7 +1113,7 @@ const PilotSottosistemaView = ({
 //##################################################################
 // ## COMPONENTE MODALE PRINCIPALE (EXPORT) ##
 //##################################################################
-const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara, onPilotRicarica, onPilotSabota, pilotRepairing, pilotRecharging, pilotSaboting }) => {
+const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara, onPilotRicarica, onPilotSabota, pilotRepairing, pilotRecharging, pilotSaboting, embedded = false, onReplace }) => {
   
   const { addTimer } = useTimers(); // <--- Accediamo alla logica dei timer
   const { selectedCharacterId } = useCharacter();
@@ -1121,12 +1122,12 @@ const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara,
 
   // La finestra resta finché il giocatore non preme Chiudi. Allo scadere dei 10 minuti si chiude da sola.
   useEffect(() => {
-    if (!data || typeof onClose !== 'function') return undefined;
+    if (embedded || !data || typeof onClose !== 'function') return undefined;
     const timerId = window.setTimeout(() => {
       onClose();
     }, 10 * 60 * 1000);
     return () => window.clearTimeout(timerId);
-  }, [data, onClose]);
+  }, [data, onClose, embedded]);
 
   const salvaManifestoInArchivio = async (dati) => {
     if (!selectedCharacterId || !dati) return;
@@ -1612,6 +1613,22 @@ const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara,
           />
         );
 
+      case 'enigma':
+        return (
+          <EnigmaQrView
+            data={data}
+            onLogout={onLogout}
+            onReplace={onReplace}
+            onStealSuccess={onStealSuccess}
+            onPilotRipara={onPilotRipara}
+            onPilotRicarica={onPilotRicarica}
+            onPilotSabota={onPilotSabota}
+            pilotRepairing={pilotRepairing}
+            pilotRecharging={pilotRecharging}
+            pilotSaboting={pilotSaboting}
+          />
+        );
+
       case 'errore':
         return (
           <div className="text-center py-8">
@@ -1633,6 +1650,10 @@ const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara,
     }
   };
 
+  if (embedded) {
+    return <div className="text-white">{renderContent()}</div>;
+  }
+
   return (
     // Overlay (z-index 50)
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-75 p-4">
@@ -1640,7 +1661,7 @@ const QrResultModal = ({ data, onClose, onLogout, onStealSuccess, onPilotRipara,
         
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-gray-700">
-          <h2 className="text-xl font-bold text-white">Risultato Scansione</h2>
+          <h2 className="text-xl font-bold text-white">{data?.tipo_modello === 'enigma' ? 'Enigma' : 'Risultato Scansione'}</h2>
           <button
             onClick={onClose}
             className="p-2 text-gray-400 rounded-full hover:bg-gray-700 hover:text-white"

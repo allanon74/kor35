@@ -50,6 +50,60 @@ export const getPersonaggioGameState = (id, onLogout) => {
   return fetchAuthenticated(`/api/personaggi/api/personaggi/${cleanId}/game_state/`, { method: 'GET' }, onLogout);
 };
 
+export const enigmaInvia = (sessioneId, body, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/invia/`, {
+    method: 'POST',
+    body: JSON.stringify(body || {}),
+  }, onLogout);
+export const enigmaRiordina = (sessioneId, ordine, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/riordina/`, {
+    method: 'POST',
+    body: JSON.stringify({ ordine }),
+  }, onLogout);
+export const enigmaRimuovi = (sessioneId, qrCodeId, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/rimuovi/`, {
+    method: 'POST',
+    body: JSON.stringify({ qr_code_id: qrCodeId }),
+  }, onLogout);
+export const enigmaAggiungi = (sessioneId, qrCodeId, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/aggiungi/`, {
+    method: 'POST',
+    body: JSON.stringify({ qr_code_id: qrCodeId }),
+  }, onLogout);
+export const enigmaChiudi = (sessioneId, onLogout, interrompi = false) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/chiudi/`, {
+    method: 'POST',
+    body: JSON.stringify({ interrompi }),
+  }, onLogout);
+export const enigmaAttiva = (sessioneId, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/enigmi/sessione/${sessioneId}/attiva/`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  }, onLogout);
+
+export const staffGetEnigmi = (onLogout) =>
+  fetchAuthenticated('/api/personaggi/api/staff/enigmi/', { method: 'GET' }, onLogout);
+export const staffGetEnigma = (id, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/`, { method: 'GET' }, onLogout);
+export const staffCreateEnigma = (data, onLogout) =>
+  fetchAuthenticated('/api/personaggi/api/staff/enigmi/', { method: 'POST', body: JSON.stringify(data) }, onLogout);
+export const staffUpdateEnigma = (id, data, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/`, { method: 'PUT', body: JSON.stringify(data) }, onLogout);
+export const staffDeleteEnigma = (id, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/`, { method: 'DELETE' }, onLogout);
+export const staffCercaQrEnigma = (q, tipo, onLogout) => {
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (tipo) params.set('tipo', tipo);
+  const qs = params.toString() ? `?${params}` : '';
+  return fetchAuthenticated(`/api/personaggi/api/staff/enigmi/cerca-qr/${qs}`, { method: 'GET' }, onLogout);
+};
+export const staffCercaCatalogoEnigma = (kind, q, onLogout) => {
+  const params = new URLSearchParams({ kind });
+  if (q) params.set('q', q);
+  return fetchAuthenticated(`/api/personaggi/api/staff/enigmi/cerca-catalogo/?${params}`, { method: 'GET' }, onLogout);
+};
+
 export const getQrCodeData = (qrId, onLogout, personaggioId = null, minigiocoSessionId = null, opts = {}) => {
   const cleanId = normalizeScannedQrId(qrId);
   const params = new URLSearchParams();
