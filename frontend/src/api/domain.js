@@ -1602,6 +1602,22 @@ export const assegnaMissioneRisoluzione = (data, onLogout) =>
     body: JSON.stringify(data),
   }, onLogout);
 
+export const getPastiInGameMiei = (onLogout) =>
+  fetchAuthenticated('/api/plot/pasti-in-game/mie/', { method: 'GET' }, onLogout);
+export const salvaAdesionePastiInGame = (body, onLogout) =>
+  fetchAuthenticated('/api/plot/pasti-in-game/adesione/', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }, onLogout);
+export const annullaAdesionePastiInGame = (eventoId, onLogout) =>
+  fetchAuthenticated(
+    `/api/plot/pasti-in-game/adesione/annulla/?evento_id=${encodeURIComponent(eventoId)}`,
+    { method: 'DELETE' },
+    onLogout,
+  );
+export const getEventoPastiAdesioni = (eventoId, onLogout) =>
+  fetchAuthenticated(`/api/plot/api/eventi/${eventoId}/pasti-adesioni/`, { method: 'GET' }, onLogout);
+
 export const createVocePortare = (data, onLogout) =>
   fetchAuthenticated('/api/plot/api/voci-portare/', { method: 'POST', body: JSON.stringify(data) }, onLogout);
 export const updateVocePortare = (id, data, onLogout) =>

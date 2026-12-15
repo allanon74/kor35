@@ -254,6 +254,18 @@ const PlotTab = ({ onLogout }) => {
                           attiva: op.attiva !== false,
                       }))
                     : [];
+                raw.pasti_in_game_attivi = !!raw.pasti_in_game_attivi;
+                raw.pasti_in_game_testo = raw.pasti_in_game_testo || '';
+                raw.pasti_in_game_paypal_url = String(raw.pasti_in_game_paypal_url || '').trim();
+                raw.pasti_in_game = Array.isArray(raw.pasti_in_game)
+                    ? raw.pasti_in_game.map((pasto, idx) => ({
+                          sync_id: pasto.sync_id || undefined,
+                          nome: (pasto.nome || '').trim(),
+                          costo_euro: parseFloat(String(pasto.costo_euro ?? '0').replace(',', '.')) || 0,
+                          ordine: Number.isFinite(parseInt(pasto.ordine, 10)) ? parseInt(pasto.ordine, 10) : idx,
+                          attiva: pasto.attiva !== false,
+                      })).filter((pasto) => pasto.nome)
+                    : [];
                 if (!raw.id) {
                     raw.staff_assegnato = (risorse.staff || []).map((s) => s.id).filter((id) => id != null);
                 }
@@ -725,6 +737,10 @@ const PlotTab = ({ onLogout }) => {
                                 iscrizione_test_attiva: false,
                                 data_da_definire: false,
                                 iscrizione_opzioni: [],
+                                pasti_in_game_attivi: false,
+                                pasti_in_game_testo: '',
+                                pasti_in_game_paypal_url: '',
+                                pasti_in_game: [],
                             })
                         }
                         className="p-3 bg-indigo-600 rounded-xl hover:bg-indigo-500 transition-colors shadow-lg"
@@ -1033,6 +1049,124 @@ const PlotTab = ({ onLogout }) => {
                                                 + Aggiungi opzione
                                             </button>
                                         </div>
+                                    </div>
+                                    <div className="md:col-span-2 rounded-xl border border-amber-800/50 bg-amber-950/20 p-4 space-y-3 min-w-0">
+                                        <p className="text-[10px] font-black uppercase text-amber-300 tracking-widest">
+                                            Pasti in game
+                                        </p>
+                                        <p className="text-[11px] text-gray-400 leading-snug break-words">
+                                            I giocatori già iscritti, finché il giorno di fine evento non è passato, vedono
+                                            questa sezione sulla pagina iniziale insieme al disclaimer legale fisso.
+                                            La quota è la somma dei pasti scelti. Il link è la raccolta PayPal creata da chi
+                                            organizza i pasti. Togliere un pasto già scelto
+                                            lo disattiva: resta nello storico adesioni e non è più selezionabile.
+                                        </p>
+                                        <label className="flex items-start gap-3 min-h-11 cursor-pointer text-sm text-gray-200">
+                                            <input
+                                                type="checkbox"
+                                                className="mt-1 rounded border-gray-600"
+                                                checked={!!formData.pasti_in_game_attivi}
+                                                onChange={(e) =>
+                                                    setFormData({ ...formData, pasti_in_game_attivi: e.target.checked })
+                                                }
+                                            />
+                                            <span>Mostra la sezione ai giocatori iscritti</span>
+                                        </label>
+                                        <label className="block space-y-1">
+                                            <span className="text-[10px] font-bold text-gray-400 uppercase">
+                                                Link raccolta fondi PayPal
+                                            </span>
+                                            <input
+                                                type="url"
+                                                inputMode="url"
+                                                autoComplete="off"
+                                                placeholder="https://paypal.me/nome oppure link del Pool"
+                                                className="w-full min-h-11 bg-gray-900 p-3 rounded-lg border border-gray-700 text-sm"
+                                                value={formData.pasti_in_game_paypal_url || ''}
+                                                onChange={(e) =>
+                                                    setFormData({ ...formData, pasti_in_game_paypal_url: e.target.value })
+                                                }
+                                            />
+                                            <span className="block text-[11px] text-gray-500 leading-snug">
+                                                Lo crea su PayPal il giocatore che cucina (Pool o PayPal.Me) e tu incolli il link.
+                                                Con PayPal.Me l’importo dei pasti selezionati viene messo nell’indirizzo.
+                                            </span>
+                                        </label>
+                                        <RichTextEditor
+                                            label="Istruzioni pasti"
+                                            value={formData.pasti_in_game_testo || ''}
+                                            onChange={(val) => setFormData({ ...formData, pasti_in_game_testo: val })}
+                                            stickyToolbar
+                                            editorHeightClass="min-h-[140px] max-h-[min(280px,40vh)]"
+                                        />
+                                        {(formData.pasti_in_game || []).map((pasto, idx) => (
+                                            <div
+                                                key={pasto.sync_id || `pasto-${idx}`}
+                                                className="flex flex-col gap-2 sm:flex-row sm:items-center"
+                                            >
+                                                <input
+                                                    className="min-h-11 w-full min-w-0 flex-1 bg-gray-900 p-2 rounded border border-gray-600 text-sm"
+                                                    placeholder="Nome pasto"
+                                                    value={pasto.nome || ''}
+                                                    onChange={(e) => {
+                                                        const list = [...(formData.pasti_in_game || [])];
+                                                        list[idx] = { ...list[idx], nome: e.target.value };
+                                                        setFormData({ ...formData, pasti_in_game: list });
+                                                    }}
+                                                />
+                                                <label className="flex items-center gap-2 text-xs text-gray-400 shrink-0">
+                                                    €
+                                                    <input
+                                                        type="number"
+                                                        min={0}
+                                                        step="0.01"
+                                                        inputMode="decimal"
+                                                        className="min-h-11 w-full sm:w-28 bg-gray-900 p-2 rounded border border-gray-600 text-sm text-white"
+                                                        placeholder="0.00"
+                                                        aria-label={`Costo ${pasto.nome || 'pasto'}`}
+                                                        value={pasto.costo_euro ?? ''}
+                                                        onChange={(e) => {
+                                                            const list = [...(formData.pasti_in_game || [])];
+                                                            list[idx] = { ...list[idx], costo_euro: e.target.value };
+                                                            setFormData({ ...formData, pasti_in_game: list });
+                                                        }}
+                                                    />
+                                                </label>
+                                                <button
+                                                    type="button"
+                                                    className="min-h-11 min-w-11 px-3 text-red-300 hover:text-red-100"
+                                                    aria-label="Rimuovi pasto"
+                                                    onClick={() => {
+                                                        const list = (formData.pasti_in_game || []).filter((_, i) => i !== idx);
+                                                        setFormData({ ...formData, pasti_in_game: list });
+                                                    }}
+                                                >
+                                                    <X size={18} />
+                                                </button>
+                                            </div>
+                                        ))}
+                                        <button
+                                            type="button"
+                                            className="min-h-11 text-xs font-bold text-amber-200 hover:text-amber-50"
+                                            onClick={() =>
+                                                setFormData({
+                                                    ...formData,
+                                                    pasti_in_game_attivi: formData.pasti_in_game_attivi || (formData.pasti_in_game || []).length === 0,
+                                                    pasti_in_game: [
+                                                        ...(formData.pasti_in_game || []),
+                                                        {
+                                                            sync_id: crypto.randomUUID(),
+                                                            nome: '',
+                                                            costo_euro: 0,
+                                                            ordine: (formData.pasti_in_game || []).length,
+                                                            attiva: true,
+                                                        },
+                                                    ],
+                                                })
+                                            }
+                                        >
+                                            + Aggiungi pasto
+                                        </button>
                                     </div>
                                 </>
                             )}

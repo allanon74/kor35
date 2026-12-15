@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from .models import (
-    Evento, EventoIscrizioneOpzione, EventoVocePortare, GiornoEvento, PaginaRegolamento, Quest,
+    Evento, EventoIscrizioneOpzione, EventoPastoInGame, EventoVocePortare, GiornoEvento, PaginaRegolamento, Quest,
     MostroTemplate, AttaccoTemplate,
     QuestMostro, PngAssegnato, QuestVista, StaffOffGame,
     QuestFase, QuestTask, WikiImmagine, WikiTierWidget, WikiTierCollectionWidget, WikiButtonWidget, WikiButton,
@@ -246,6 +246,16 @@ class EventoIscrizioneOpzioneSerializer(serializers.ModelSerializer):
         ]
 
 
+class EventoPastoInGameSerializer(serializers.ModelSerializer):
+    sync_id = serializers.UUIDField(required=False)
+    nome = serializers.CharField(max_length=160, allow_blank=True, required=False)
+    costo_euro = serializers.DecimalField(max_digits=8, decimal_places=2, required=False, default=0)
+
+    class Meta:
+        model = EventoPastoInGame
+        fields = ['sync_id', 'nome', 'costo_euro', 'ordine', 'attiva']
+
+
 class EventoVocePortareSerializer(serializers.ModelSerializer):
     portatore_details = UserShortSerializer(source='portatore', read_only=True)
 
@@ -317,6 +327,7 @@ def _upsert_iscrizione_opzioni(evento: Evento, opzioni_data: list | None):
 class EventoSerializer(serializers.ModelSerializer):
     giorni = serializers.SerializerMethodField()
     iscrizione_opzioni = EventoIscrizioneOpzioneSerializer(many=True, required=False)
+    pasti_in_game = EventoPastoInGameSerializer(many=True, required=False)
     voci_portare = EventoVocePortareSerializer(many=True, read_only=True)
     missioni_riepilogo = serializers.SerializerMethodField()
     missioni_riepilogo_totali = serializers.SerializerMethodField()
@@ -336,7 +347,9 @@ class EventoSerializer(serializers.ModelSerializer):
             'started_at', 'ended_at', 'archiviato_at', 'staff_assegnato', 'partecipanti',
             'giorni', 'staff_details', 'partecipanti_details',
             'iscrizione_apertura', 'iscrizione_chiusura', 'iscrizione_costo_euro',
-            'iscrizione_test_attiva', 'data_da_definire', 'iscrizione_opzioni', 'voci_portare',
+            'iscrizione_test_attiva', 'data_da_definire', 'iscrizione_opzioni',
+            'pasti_in_game_attivi', 'pasti_in_game_testo', 'pasti_in_game_paypal_url', 'pasti_in_game',
+            'voci_portare',
             'missioni_riepilogo', 'missioni_riepilogo_totali',
         ]
 
@@ -347,6 +360,14 @@ class EventoSerializer(serializers.ModelSerializer):
         lng_key = 'longitudine'
         lat = attrs.get(lat_key, getattr(self.instance, lat_key, None) if self.instance else None)
         lng = attrs.get(lng_key, getattr(self.instance, lng_key, None) if self.instance else None)
+        if 'pasti_in_game_paypal_url' in attrs:
+            from .pasti_in_game import normalizza_link_raccolta_paypal
+            try:
+                attrs['pasti_in_game_paypal_url'] = normalizza_link_raccolta_paypal(
+                    attrs.get('pasti_in_game_paypal_url') or ''
+                )
+            except ValueError as exc:
+                raise serializers.ValidationError({'pasti_in_game_paypal_url': str(exc)}) from exc
         if lat_key not in attrs and lng_key not in attrs:
             return attrs
         try:
@@ -378,17 +399,45 @@ class EventoSerializer(serializers.ModelSerializer):
     def get_missioni_riepilogo_totali(self, obj):
         return self._riepilogo_task(obj)['totali']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # I pasti disattivati restano in archivio adesioni, ma non tornano nell'editor:
+        # altrimenti un salvataggio successivo li riattiverebbe.
+        data['pasti_in_game'] = [
+            row for row in (data.get('pasti_in_game') or [])
+            if row.get('attiva', True)
+        ]
+        return data
+
     def create(self, validated_data):
         opzioni_data = validated_data.pop('iscrizione_opzioni', None)
+        pasti_data = validated_data.pop('pasti_in_game', None)
         evento = super().create(validated_data)
         _upsert_iscrizione_opzioni(evento, opzioni_data)
+        from .pasti_in_game import upsert_pasti_in_game
+        upsert_pasti_in_game(evento, _pasti_rows(pasti_data))
         return evento
 
     def update(self, instance, validated_data):
         opzioni_data = validated_data.pop('iscrizione_opzioni', None)
+        pasti_data = validated_data.pop('pasti_in_game', None)
         evento = super().update(instance, validated_data)
         _upsert_iscrizione_opzioni(evento, opzioni_data)
+        from .pasti_in_game import upsert_pasti_in_game
+        upsert_pasti_in_game(evento, _pasti_rows(pasti_data))
         return evento
+
+
+def _pasti_rows(pasti_data):
+    if pasti_data is None:
+        return None
+    rows = []
+    for row in pasti_data:
+        if hasattr(row, 'items'):
+            rows.append(dict(row))
+        else:
+            rows.append(row)
+    return rows
 
 class EventoPubblicoSerializer(serializers.ModelSerializer):
     """

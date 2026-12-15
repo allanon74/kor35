@@ -20,6 +20,7 @@ import { useCharacter } from './CharacterContext';
 import PasswordChangeModal from './PasswordChangeModal';
 import RichTextEditor from './RichTextEditor';
 import EventSubscriptionStartPanel from './EventSubscriptionStartPanel';
+import PastiInGameStartPanel from './PastiInGameStartPanel';
 import StaffCompitiWidget from './StaffCompitiWidget';
 import { campagnaRuoloLabel } from '../lib/campagnaRuoli';
 import CreazioneGuidataModal from './CreazioneGuidataModal';
@@ -552,6 +553,8 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
         )}
 
         <EventSubscriptionStartPanel onLogout={onLogout} />
+
+        <PastiInGameStartPanel onLogout={onLogout} />
 
         {canSeeStaffCompiti ? <StaffCompitiWidget onLogout={onLogout} /> : null}
 

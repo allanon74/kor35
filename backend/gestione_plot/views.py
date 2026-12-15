@@ -209,6 +209,7 @@ class EventoViewSet(BloccaPlotArchiviatoMixin, viewsets.ModelViewSet):
         
         base_queryset = Evento.objects.all().prefetch_related(
             'iscrizione_opzioni',
+            'pasti_in_game',
             'voci_portare__portatore',
             'staff_assegnato',
             'giorni__quests__mostri_presenti',
@@ -251,6 +252,13 @@ class EventoViewSet(BloccaPlotArchiviatoMixin, viewsets.ModelViewSet):
                 "chiuso": row["ended_at"] is not None,
             })
         return Response(rows)
+
+    @action(detail=True, methods=["get"], url_path="pasti-adesioni")
+    def pasti_adesioni(self, request, pk=None):
+        """Riepilogo staff: listino e adesioni con pasti, pagamento e note."""
+        evento = self.get_object()
+        from .pasti_in_game import serialize_riepilogo_staff
+        return Response(serialize_riepilogo_staff(evento))
 
     @action(detail=False, methods=["get"], url_path="geocode")
     def geocode(self, request):

@@ -10,6 +10,11 @@ from .iscrizioni_evento_views import (
     iscrizioni_evento_crea_ordine,
     iscrizioni_evento_eligibility,
 )
+from .pasti_in_game_views import (
+    pasti_in_game_annulla,
+    pasti_in_game_miei,
+    pasti_in_game_salva,
+)
 from .creazione_guidata_views import (
     CreazioneGuidataFlussoViewSet,
     CreazioneGuidataPassoViewSet,
@@ -130,6 +135,9 @@ urlpatterns = [
     path('iscrizioni-evento/crea-ordine/', iscrizioni_evento_crea_ordine),
     path('iscrizioni-evento/cattura/', iscrizioni_evento_cattura),
     path('iscrizioni-evento/annulla/', iscrizioni_evento_annulla),
+    path('pasti-in-game/mie/', pasti_in_game_miei),
+    path('pasti-in-game/adesione/', pasti_in_game_salva),
+    path('pasti-in-game/adesione/annulla/', pasti_in_game_annulla),
     path('api/creazione-guidata/impostazioni/', creazione_guidata_impostazioni, name='creazione_guidata_impostazioni'),
     path('api/creazione-guidata/stato/', creazione_guidata_stato, name='creazione_guidata_stato'),
     path('api/creazione-guidata/avvio/', creazione_guidata_avvio, name='creazione_guidata_avvio'),

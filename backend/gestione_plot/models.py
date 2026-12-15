@@ -169,6 +169,28 @@ class Evento(SyncableModel, models.Model):
             "e non compare più tra gli eventi live o le iscrizioni."
         ),
     )
+    pasti_in_game_attivi = models.BooleanField(
+        default=False,
+        verbose_name="Pasti in game attivi",
+        help_text=(
+            "Se attivo, i giocatori iscritti vedono la sezione pasti sulla pagina iniziale "
+            "finché il giorno di fine evento non è passato."
+        ),
+    )
+    pasti_in_game_testo = models.TextField(
+        blank=True,
+        verbose_name="Testo pasti in game",
+        help_text="Istruzioni mostrate ai giocatori insieme all'elenco pasti e al disclaimer.",
+    )
+    pasti_in_game_paypal_url = models.CharField(
+        max_length=500,
+        blank=True,
+        verbose_name="Link raccolta fondi PayPal",
+        help_text=(
+            "Link della raccolta creata su PayPal dal giocatore che organizza i pasti "
+            "(Pool o PayPal.Me). È separata dall'account usato per le iscrizioni all'evento."
+        ),
+    )
 
     class Meta:
         verbose_name = "Evento"
@@ -263,6 +285,133 @@ class EventoVocePortare(SyncableModel, models.Model):
     def __str__(self):
         who = self.portatore.username if self.portatore_id else "—"
         return f"{self.evento_id}: {self.descrizione} ({who})"
+
+
+class EventoPastoInGame(SyncableModel, models.Model):
+    """
+    Voce del listino «pasti in game» di un evento (nome + rimborso spese).
+    """
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    evento = models.ForeignKey(
+        Evento,
+        on_delete=models.CASCADE,
+        related_name="pasti_in_game",
+    )
+    nome = models.CharField(max_length=160)
+    costo_euro = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        default=0,
+        validators=[MinValueValidator(0)],
+        verbose_name="Costo (EUR)",
+    )
+    ordine = models.PositiveIntegerField(default=0)
+    attiva = models.BooleanField(
+        default=True,
+        help_text="Se disattivo, il pasto non è più selezionabile ma resta sulle adesioni già registrate.",
+    )
+
+    class Meta:
+        verbose_name = "Pasto in game"
+        verbose_name_plural = "Pasti in game"
+        ordering = ["ordine", "nome"]
+
+    def __str__(self):
+        return f"{self.evento_id} — {self.nome}"
+
+
+class AdesionePastiInGame(SyncableModel, models.Model):
+    """
+    Adesione di un giocatore iscritto ai pasti comuni di un evento.
+    Una sola scheda per utente ed evento: si aggiorna finché l'evento non è passato.
+    """
+
+    class MetodoPagamento(models.TextChoices):
+        PAYPAL = "PAYPAL", "Raccolta PayPal"
+        CONTANTI = "CONTANTI", "Contanti all'evento"
+        ALTRO = "ALTRO", "Altro"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    evento = models.ForeignKey(
+        Evento,
+        on_delete=models.CASCADE,
+        related_name="adesioni_pasti",
+    )
+    utente = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="adesioni_pasti_in_game",
+    )
+    personaggio = models.ForeignKey(
+        Personaggio,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="adesioni_pasti_in_game",
+    )
+    metodo_pagamento = models.CharField(
+        max_length=12,
+        choices=MetodoPagamento.choices,
+        verbose_name="Metodo di pagamento",
+    )
+    metodo_altro = models.CharField(
+        max_length=200,
+        blank=True,
+        verbose_name="Altro metodo",
+        help_text="Compilato solo se il metodo è «Altro».",
+    )
+    note = models.TextField(
+        blank=True,
+        verbose_name="Note",
+        help_text="Allergie, intolleranze o altre indicazioni del partecipante.",
+    )
+
+    class Meta:
+        verbose_name = "Adesione pasti in game"
+        verbose_name_plural = "Adesioni pasti in game"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("evento", "utente"),
+                name="uq_adesione_pasti_evento_utente",
+            ),
+        ]
+        ordering = ["utente__username"]
+
+    def __str__(self):
+        return f"{self.evento_id} / {self.utente_id}"
+
+
+class AdesionePastoScelta(SyncableModel, models.Model):
+    """Pasto selezionato dentro un'adesione."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    adesione = models.ForeignKey(
+        AdesionePastiInGame,
+        on_delete=models.CASCADE,
+        related_name="scelte",
+    )
+    pasto = models.ForeignKey(
+        EventoPastoInGame,
+        on_delete=models.CASCADE,
+        related_name="scelte",
+    )
+
+    class Meta:
+        verbose_name = "Scelta pasto in game"
+        verbose_name_plural = "Scelte pasti in game"
+        constraints = [
+            models.UniqueConstraint(
+                fields=("adesione", "pasto"),
+                name="uq_adesione_pasto_scelta",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.adesione_id} — {self.pasto_id}"
 
 
 class EventoPremioPersonaggio(SyncableModel, models.Model):

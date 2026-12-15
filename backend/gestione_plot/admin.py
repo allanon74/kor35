@@ -5,7 +5,8 @@ from .models import (
     StaffOffGame, QuestFase, QuestTask,
     PaginaRegolamento, WikiImmagine, WikiTierWidget, WikiTierCollectionWidget, WikiButtonWidget, WikiButton, WikiMattoniWidget,
     ConfigurazioneSito, LinkSocial, PayPalImpostazioniGlobali, IscrizioneEventoPagamento,
-    IscrizioneEventoPagamentoOpzione, EventoIscrizioneOpzione, EventoPremioPersonaggio,
+    IscrizioneEventoPagamentoOpzione, EventoIscrizioneOpzione, EventoPastoInGame,
+    AdesionePastiInGame, AdesionePastoScelta, EventoPremioPersonaggio,
     CreazioneGuidataFlusso, CreazioneGuidataPasso, CreazioneGuidataScelta,
     Missione, MissioneEvento, MissioneRisoluzione, MissioneProposta,
     StaffCompito, StaffCompitoAssegnazione, CalendarioFeedToken,
@@ -77,6 +78,12 @@ class AttaccoTemplateAdmin(admin.ModelAdmin):
     list_editable = ('ordine',)
     ordering = ('template', 'ordine')
 
+class EventoPastoInGameInline(admin.TabularInline):
+    model = EventoPastoInGame
+    extra = 0
+    fields = ('nome', 'costo_euro', 'ordine', 'attiva')
+
+
 class EventoIscrizioneOpzioneInline(admin.TabularInline):
     model = EventoIscrizioneOpzione
     extra = 0
@@ -100,12 +107,31 @@ class EventoAdmin(SModelAdmin):
         'iscrizione_costo_euro',
         'iscrizione_test_attiva',
         'data_da_definire',
+        'pasti_in_game_attivi',
         'archiviato_at',
     )
-    list_filter = ('data_inizio', 'iscrizione_test_attiva', 'data_da_definire', 'archiviato_at')
+    list_filter = (
+        'data_inizio', 'iscrizione_test_attiva', 'data_da_definire',
+        'pasti_in_game_attivi', 'archiviato_at',
+    )
     search_fields = ('titolo',)
-    inlines = [EventoIscrizioneOpzioneInline, GiornoEventoInline]
+    inlines = [EventoIscrizioneOpzioneInline, EventoPastoInGameInline, GiornoEventoInline]
     filter_horizontal = ('staff_assegnato', 'partecipanti')
+
+
+class AdesionePastoSceltaInline(admin.TabularInline):
+    model = AdesionePastoScelta
+    extra = 0
+    readonly_fields = ('pasto',)
+
+
+@admin.register(AdesionePastiInGame)
+class AdesionePastiInGameAdmin(admin.ModelAdmin):
+    list_display = ('evento', 'utente', 'personaggio', 'metodo_pagamento', 'updated_at')
+    list_filter = ('metodo_pagamento',)
+    search_fields = ('utente__username', 'utente__first_name', 'utente__last_name', 'note', 'evento__titolo')
+    readonly_fields = ('sync_id', 'created_at', 'updated_at')
+    inlines = [AdesionePastoSceltaInline]
 
 
 @admin.register(PayPalImpostazioniGlobali)
