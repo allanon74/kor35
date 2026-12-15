@@ -2863,6 +2863,7 @@ class PropostaTecnicaSerializer(serializers.ModelSerializer):
     autore_nome = serializers.CharField(source='staff_creatore.username', read_only=True)
     giocatore_nome = serializers.SerializerMethodField()
     note_log = PropostaTecnicaNotaSerializer(many=True, read_only=True)
+    ha_bozza_staff = serializers.SerializerMethodField()
 
     class Meta:
         model = PropostaTecnica
@@ -2875,12 +2876,25 @@ class PropostaTecnicaSerializer(serializers.ModelSerializer):
             'costo_invio_pagato', 'note_staff', 'note_log', 'data_creazione', 'data_invio',
             'slot_corpo_permessi', 'tipo_risultato_atteso', 
             'prerequisiti', 'svolgimento', 'effetto', 'spiegazione_teorie', 'permetti_vendita',
+            'bozza_staff', 'bozza_staff_at', 'ha_bozza_staff',
             'personaggio_nome', 'giocatore_nome', 'autore_nome',
         )
-        read_only_fields = ('stato', 'costo_invio_pagato', 'note_staff', 'note_log', 'data_creazione', 'data_invio', 'livello', 'livello_suggerito', 'totale_mattoni_minimi')
+        read_only_fields = (
+            'stato', 'costo_invio_pagato', 'note_staff', 'note_log', 'data_creazione', 'data_invio',
+            'livello', 'livello_suggerito', 'totale_mattoni_minimi',
+            'bozza_staff', 'bozza_staff_at', 'ha_bozza_staff',
+        )
         extra_kwargs = {
             'tipo_risultato_atteso': {'required': False, 'allow_null': True}
         }
+
+    def get_ha_bozza_staff(self, obj):
+        return obj.bozza_staff is not None
+
+    def _bozza_visibile_allo_staff(self):
+        request = self.context.get('request')
+        user = getattr(request, 'user', None)
+        return bool(getattr(user, 'is_staff', False) or getattr(user, 'is_superuser', False))
 
     def get_giocatore_nome(self, obj):
         user = getattr(getattr(obj, 'personaggio', None), 'proprietario', None)
@@ -2918,6 +2932,10 @@ class PropostaTecnicaSerializer(serializers.ModelSerializer):
                 row['mattone_nome'] = nomi[cid]
             if cid and cid in schede:
                 row['mattone'] = schede[cid]
+        if not self._bozza_visibile_allo_staff():
+            rep.pop('bozza_staff', None)
+            rep.pop('bozza_staff_at', None)
+            rep.pop('ha_bozza_staff', None)
         return rep
 
     def create(self, validated_data):

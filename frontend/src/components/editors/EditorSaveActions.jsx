@@ -7,6 +7,7 @@ const EditorSaveActions = ({
   onSaveAndContinue,
   onSaveAsNew,
   onSaveAndNew,
+  onSaveDraft,
   onCancel,
   saving = false,
   saveLabel = 'Salva',
@@ -134,6 +135,16 @@ const EditorSaveActions = ({
               )
             : null}
         </div>
+        {onSaveDraft && (
+          <button
+            type="button"
+            onClick={onSaveDraft}
+            disabled={saving}
+            className="min-h-11 w-full sm:w-auto bg-amber-600 hover:bg-amber-500 disabled:bg-gray-700 disabled:cursor-not-allowed px-4 sm:px-6 py-2.5 rounded-lg font-black text-xs uppercase text-white"
+          >
+            Salva bozza
+          </button>
+        )}
         {onCancel && (
           <button
             type="button"

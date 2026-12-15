@@ -10869,6 +10869,20 @@ class PropostaTecnica(SyncableModel, models.Model):
         verbose_name="Permetti la vendita",
         help_text="Se disattivato, la tecnica creata non sarà disponibile in Accademia.",
     )
+    bozza_staff = models.JSONField(
+        null=True,
+        blank=True,
+        verbose_name="Bozza staff",
+        help_text=(
+            "Payload dell'editor staff appeso alla proposta. Non è una tecnica: "
+            "finché resta qui non è acquistabile e non compare in scheda."
+        ),
+    )
+    bozza_staff_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Bozza staff aggiornata il",
+    )
     
     class Meta: 
         ordering = ['-data_creazione']

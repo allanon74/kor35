@@ -8,13 +8,14 @@ import StaffMinigiocoQrSection from './StaffMinigiocoQrSection';
 import CatalogoAccademiaFlags from './CatalogoAccademiaFlags';
 import { staffEditorShellClass, StaffEditorHeader } from '../../staff/StaffToolShell';
 import { caratteristichePersonaggio } from '../../lib/caratteristicheScheda';
+import { messaggioErroreEditorTecnica } from '../../lib/bozzaPropostaStaff';
 
 const MATTONI_PER_LIVELLO_CERIMONIALE = 5;
 const livelloSuggeritoCerimoniale = (totaleMattoni) =>
   Math.floor(Math.max(0, Number(totaleMattoni) || 0) / MATTONI_PER_LIVELLO_CERIMONIALE);
 
 // Aggiunto onCancel e onSave ai props
-const CerimonialeEditor = ({ onBack, onCancel, onSave, onLogout, initialData = null }) => {
+const CerimonialeEditor = ({ onBack, onCancel, onSave, onSaveDraft, onLogout, initialData = null }) => {
   const { punteggiList } = useCharacter();
   
   // FIX: Uniamo initialData ai default per non perdere i campi non presenti nella proposta
@@ -63,6 +64,12 @@ const CerimonialeEditor = ({ onBack, onCancel, onSave, onLogout, initialData = n
         aura_richiesta: formData.aura_richiesta?.id || formData.aura_richiesta || null
       };
 
+      if (mode === 'save_draft') {
+        await onSaveDraft(dataToSend);
+        setStatus({ type: 'success', message: 'Bozza salvata sulla proposta. Non è acquistabile e si riapre solo da qui.' });
+        return;
+      }
+
       if (onSave) {
         // MODALITÀ APPROVAZIONE PROPOSTA
         // Passiamo i dati al padre (StaffProposalTab) che gestirà la chiamata API di approvazione
@@ -88,7 +95,7 @@ const CerimonialeEditor = ({ onBack, onCancel, onSave, onLogout, initialData = n
       }
     } catch (e) { 
         console.error(e);
-        setStatus({ type: 'error', message: `Errore salvataggio: ${e.message || 'Errore sconosciuto'}` });
+        setStatus(messaggioErroreEditorTecnica(e));
     } finally {
         setSaving(false);
     }
@@ -105,6 +112,7 @@ const CerimonialeEditor = ({ onBack, onCancel, onSave, onLogout, initialData = n
             onSaveAndContinue={onSave ? null : () => handleSave('save_continue')}
             onSaveAsNew={onSave || !formData.id ? null : () => handleSave('save_as_new')}
             onSaveAndNew={onSave ? null : () => handleSave('save_new_blank')}
+            onSaveDraft={onSaveDraft ? () => handleSave('save_draft') : null}
             onCancel={handleClose}
             saving={saving}
             saveLabel={onSave ? 'Approva e crea' : 'Salva'}

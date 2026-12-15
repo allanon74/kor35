@@ -794,6 +794,75 @@ class ProposteValutazioneList(generics.ListAPIView):
             'note_log',
         ).order_by('data_invio')
 
+def _flag_vero(value):
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value == 1
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "si", "sì"}
+    return False
+
+
+_BOZZA_CHIAVI_SCARTATE = {"consenti_passivo", "proposta_creazione", "campagna"}
+_BOZZA_MAX_BYTES = 500_000
+
+
+def normalizza_bozza_staff(data):
+    """Payload editor → JSON salvabile sulla proposta, senza chiavi di approvazione."""
+    import json
+
+    from kor35.syncing import json_safe_for_sync
+
+    if not isinstance(data, dict):
+        raise ValidationError("La bozza deve essere un oggetto JSON.")
+    pulito = {chiave: valore for chiave, valore in data.items() if chiave not in _BOZZA_CHIAVI_SCARTATE}
+    sicuro = json_safe_for_sync(pulito)
+    if not isinstance(sicuro, dict):
+        raise ValidationError("La bozza deve essere un oggetto JSON.")
+    raw = json.dumps(sicuro, ensure_ascii=False)
+    if len(raw.encode("utf-8")) > _BOZZA_MAX_BYTES:
+        raise ValidationError("La bozza è troppo grande.")
+    return sicuro
+
+
+class SalvaBozzaPropostaView(APIView):
+    """Appende il lavoro dell'editor alla proposta, senza creare la tecnica.
+
+    La bozza si riapre solo da questa proposta. Non esiste una riga di
+    tessitura, infusione o cerimoniale, quindi non è acquistabile e non
+    compare in scheda. La proposta resta in valutazione.
+    """
+
+    permission_classes = [permissions.IsAdminUser]
+
+    def post(self, request, pk):
+        proposta = get_object_or_404(PropostaTecnica, pk=pk)
+        if proposta.stato != STATO_PROPOSTA_IN_VALUTAZIONE:
+            return Response(
+                {"error": "Puoi salvare una bozza solo su una proposta in valutazione."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            payload = normalizza_bozza_staff(request.data)
+        except ValidationError as exc:
+            dettaglio = exc.detail
+            if isinstance(dettaglio, (list, tuple)):
+                dettaglio = dettaglio[0]
+            return Response({"error": str(dettaglio)}, status=status.HTTP_400_BAD_REQUEST)
+
+        proposta.bozza_staff = payload
+        proposta.bozza_staff_at = timezone.now()
+        proposta.save(update_fields=["bozza_staff", "bozza_staff_at", "updated_at"])
+        proposta = PropostaTecnica.objects.select_related(
+            "personaggio__proprietario", "aura", "aura_infusione",
+        ).prefetch_related("note_log", "componenti__caratteristica").get(pk=proposta.pk)
+        return Response(
+            PropostaTecnicaSerializer(proposta, context={"request": request}).data,
+            status=status.HTTP_200_OK,
+        )
+
+
 class ApprovaPropostaView(APIView):
     permission_classes = [permissions.IsAdminUser]
 
@@ -802,6 +871,7 @@ class ApprovaPropostaView(APIView):
         
         # Facciamo una copia mutabile dei dati ricevuti dal frontend
         data = request.data.copy()
+        consenti_passivo = _flag_vero(data.pop("consenti_passivo", False))
         
         personaggio = proposta.personaggio
         tipo = proposta.tipo
@@ -838,10 +908,20 @@ class ApprovaPropostaView(APIView):
                 eroga=False,
             )
 
-        # Verifica Crediti
-        if personaggio.crediti < costo_totale:
+        # Verifica Crediti. Il passivo è una scelta esplicita dello staff:
+        # il ledger accetta il movimento negativo e le altre spese restano bloccate.
+        saldo = Decimal(personaggio.crediti or 0)
+        costo_decimale = Decimal(costo_totale or 0)
+        if saldo < costo_decimale and not consenti_passivo:
+            mancanti = costo_decimale - saldo
             return Response(
-                {'error': f"Crediti insufficienti. Richiesti: {costo_totale}, Posseduti: {personaggio.crediti}"},
+                {
+                    'error': f"Crediti insufficienti. Richiesti: {costo_decimale}, Posseduti: {saldo}",
+                    'code': 'crediti_insufficienti',
+                    'costo_richiesto': str(costo_decimale),
+                    'crediti_posseduti': str(saldo),
+                    'passivo': str(mancanti),
+                },
                 status=status.HTTP_400_BAD_REQUEST
             )
 
@@ -923,9 +1003,15 @@ class ApprovaPropostaView(APIView):
                         costo_crediti_pagato=costo_pagato,
                     )
 
-                # D. Paga i crediti
+                # D. Paga i crediti (anche sotto zero, se lo staff ha confermato il passivo).
+                # Lo sconto contratto può aver già mosso il saldo: rileggilo dal ledger.
+                if hasattr(personaggio, "_eco_aggregati"):
+                    delattr(personaggio, "_eco_aggregati")
+                saldo_prima = Decimal(personaggio.crediti or 0)
                 if costo_pagato > 0:
                     personaggio.modifica_crediti(-costo_pagato, f"Creazione {proposta.get_tipo_display()}: {nuova_tecnica.nome}")
+                saldo_dopo = Decimal(personaggio.crediti or 0)
+                in_passivo = costo_pagato > 0 and saldo_prima < costo_pagato
 
                 # E. Aggiorna Proposta. Una nota nuova si accoda; il testo vuoto non cancella lo storico.
                 from .models import ORIGINE_NOTA_STAFF
@@ -937,9 +1023,17 @@ class ApprovaPropostaView(APIView):
                     origine=ORIGINE_NOTA_STAFF,
                 )
                 proposta.stato = STATO_PROPOSTA_APPROVATA
+                proposta.bozza_staff = None
+                proposta.bozza_staff_at = None
                 proposta.save()
 
                 # F. Invia messaggio solo al personaggio che ha proposto la tecnica
+                testo_costo = f"Costo sostenuto: {costo_pagato} crediti."
+                if in_passivo:
+                    testo_costo += (
+                        f"\nIl saldo è andato in passivo ({saldo_dopo} crediti). "
+                        "Le altre spese restano bloccate finché il saldo non torna a coprirle."
+                    )
                 Messaggio.objects.create(
                     mittente=request.user,
                     tipo_messaggio=Messaggio.TIPO_INDIVIDUALE,
@@ -947,12 +1041,21 @@ class ApprovaPropostaView(APIView):
                     titolo=f"Approvazione: {nuova_tecnica.nome}",
                     testo=(
                         f"La tua tecnica '{nuova_tecnica.nome}' è stata approvata e creata.\n"
-                        f"Costo sostenuto: {costo_pagato} crediti.\n\n"
+                        f"{testo_costo}\n\n"
                         f"NOTE STAFF:\n{formato_note_messaggio(proposta)}"
                     )
                 )
 
-            return Response({'status': 'success', 'id': nuova_tecnica.id}, status=status.HTTP_201_CREATED)
+            return Response(
+                {
+                    'status': 'success',
+                    'id': nuova_tecnica.id,
+                    'passivo': in_passivo,
+                    'saldo': str(saldo_dopo),
+                    'costo_pagato': str(costo_pagato),
+                },
+                status=status.HTTP_201_CREATED,
+            )
 
         except Exception as e:
             return Response({'error': str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

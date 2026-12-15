@@ -4,6 +4,8 @@ Il frontend invia il payload dell'editor tessitura (campi testuali della propost
 inclusi). Qui si verifica che l'approvazione crei la tessitura e non perda la
 formula scritta dallo staff.
 """
+from decimal import Decimal
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
@@ -12,6 +14,7 @@ from personaggi.models import (
     CARATTERISTICA,
     Campagna,
     DEFAULT_WEAVE_FORMULA_TEMPLATE,
+    Messaggio,
     Personaggio,
     PropostaTecnica,
     PropostaTecnicaCaratteristica,
@@ -20,6 +23,7 @@ from personaggi.models import (
     STATO_PROPOSTA_IN_VALUTAZIONE,
     TIPO_PROPOSTA_TESSITURA,
     SEZIONE_MODALITA_MANUALE,
+    Statistica,
     Tessitura,
     TessituraSezioneCondizionale,
     TipologiaPersonaggio,
@@ -246,3 +250,175 @@ class TessituraStaffEditorTests(TestCase):
         self.assertEqual(
             resp.json().get('formula_default_template'), DEFAULT_WEAVE_FORMULA_TEMPLATE
         )
+
+
+class ApprovaPropostaCreditiEBozzaTests(TestCase):
+    """Crediti insufficienti: niente tecnica finché lo staff non sceglie bozza o passivo."""
+
+    def setUp(self):
+        self.campagna = Campagna.objects.create(
+            slug='camp-bozza-tes',
+            nome='Camp Bozza TES',
+            attiva=True,
+            is_default=True,
+            is_base=True,
+        )
+        self.tipologia = TipologiaPersonaggio.objects.create(nome='Standard Bozza TES')
+        self.staff = User.objects.create_user(
+            username='staff_bozza_tes', password='x', is_staff=True, is_superuser=True
+        )
+        self.giocatore = User.objects.create_user(username='player_bozza_tes', password='x')
+        self.stat = Statistica.objects.create(
+            nome='Costo bozza tessitura',
+            sigla='CBT',
+            parametro='CBT',
+            is_costo=True,
+            valore_base_predefinito=100,
+        )
+        self.aura = Punteggio.objects.create(
+            nome='Aura Bozza',
+            sigla='ABO',
+            tipo=AURA,
+            stat_costo_creazione_tessitura=self.stat,
+        )
+        self.caratteristica = Punteggio.objects.create(
+            nome='Caratt Bozza', sigla='CBO', tipo=CARATTERISTICA
+        )
+        self.pg = Personaggio.objects.create(
+            nome='PG Bozza TES',
+            proprietario=self.giocatore,
+            campagna=self.campagna,
+            tipologia=self.tipologia,
+        )
+        self.proposta = PropostaTecnica.objects.create(
+            personaggio=self.pg,
+            tipo=TIPO_PROPOSTA_TESSITURA,
+            stato=STATO_PROPOSTA_IN_VALUTAZIONE,
+            nome='Soffio in bozza',
+            descrizione='Ragionamento',
+            aura=self.aura,
+        )
+        PropostaTecnicaCaratteristica.objects.create(
+            proposta=self.proposta, caratteristica=self.caratteristica, valore=2
+        )
+        self.client.force_login(self.staff)
+
+    def _payload(self, **overrides):
+        payload = {
+            'nome': 'Soffio rifinito',
+            'descrizione': self.proposta.descrizione,
+            'testo': 'Testo staff',
+            'aura_richiesta': self.aura.id,
+            'livello': 2,
+            'componenti': [{'caratteristica': self.caratteristica.id, 'valore': 2}],
+            'formula': 'Aura + 1d10',
+            'statistiche_base': [],
+            'costi_attivazione': [],
+            'sezioni_condizionali': [],
+            'note_staff': '',
+        }
+        payload.update(overrides)
+        return payload
+
+    def _approva(self, **overrides):
+        return self.client.post(
+            f'/api/personaggi/api/staff/proposta/{self.proposta.pk}/approva/',
+            self._payload(**overrides),
+            content_type='application/json',
+        )
+
+    def _bozza(self, payload=None):
+        return self.client.post(
+            f'/api/personaggi/api/staff/proposta/{self.proposta.pk}/bozza/',
+            payload if payload is not None else self._payload(),
+            content_type='application/json',
+        )
+
+    def test_crediti_insufficienti_non_crea_la_tecnica(self):
+        resp = self._approva()
+
+        self.assertEqual(resp.status_code, 400, resp.content)
+        body = resp.json()
+        self.assertEqual(body['code'], 'crediti_insufficienti')
+        self.assertEqual(Decimal(body['costo_richiesto']), Decimal('200'))
+        self.assertEqual(Decimal(body['crediti_posseduti']), Decimal('0'))
+        self.assertEqual(Decimal(body['passivo']), Decimal('200'))
+        self.assertFalse(Tessitura.objects.filter(proposta_creazione=self.proposta).exists())
+        self.proposta.refresh_from_db()
+        self.assertEqual(self.proposta.stato, STATO_PROPOSTA_IN_VALUTAZIONE)
+
+    def test_passivo_assegna_e_chiude_la_proposta(self):
+        self.pg.modifica_crediti(Decimal('40'), 'acconto')
+
+        resp = self._approva(consenti_passivo=True)
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        body = resp.json()
+        self.assertTrue(body['passivo'])
+        self.assertEqual(Decimal(body['saldo']), Decimal('-160'))
+        tessitura = Tessitura.objects.get(proposta_creazione=self.proposta)
+        self.assertEqual(tessitura.formula, 'Aura + 1d10')
+        self.assertEqual(tessitura.nome, 'Soffio rifinito')
+        self.pg.refresh_from_db()
+        self.assertEqual(self.pg.crediti, Decimal('-160'))
+        self.proposta.refresh_from_db()
+        self.assertEqual(self.proposta.stato, STATO_PROPOSTA_APPROVATA)
+        self.assertIsNone(self.proposta.bozza_staff)
+        testo = Messaggio.objects.filter(destinatario_personaggio=self.pg).latest('id').testo
+        self.assertIn('passivo', testo)
+        self.assertIn('-160', testo)
+
+    def test_bozza_resta_appesa_e_il_giocatore_non_la_vede(self):
+        resp = self._bozza()
+
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.json()
+        self.assertTrue(body['ha_bozza_staff'])
+        self.assertEqual(body['bozza_staff']['formula'], 'Aura + 1d10')
+        self.assertEqual(body['bozza_staff']['nome'], 'Soffio rifinito')
+        self.assertNotIn('consenti_passivo', body['bozza_staff'])
+        self.assertFalse(Tessitura.objects.filter(proposta_creazione=self.proposta).exists())
+        self.proposta.refresh_from_db()
+        self.assertEqual(self.proposta.stato, STATO_PROPOSTA_IN_VALUTAZIONE)
+        self.assertIsNotNone(self.proposta.bozza_staff_at)
+
+        self.client.force_login(self.giocatore)
+        vista = self.client.get(f'/api/personaggi/api/proposte/{self.proposta.pk}/')
+        self.assertEqual(vista.status_code, 200, vista.content)
+        pubblico = vista.json()
+        self.assertNotIn('bozza_staff', pubblico)
+        self.assertNotIn('ha_bozza_staff', pubblico)
+        self.assertNotIn('bozza_staff_at', pubblico)
+
+        negata = self.client.post(
+            f'/api/personaggi/api/staff/proposta/{self.proposta.pk}/bozza/',
+            self._payload(),
+            content_type='application/json',
+        )
+        self.assertEqual(negata.status_code, 403, negata.content)
+
+    def test_approvazione_dopo_la_bozza_la_cancella(self):
+        self.assertEqual(self._bozza().status_code, 200)
+        self.pg.modifica_crediti(Decimal('500'), 'stipendio')
+
+        resp = self._approva()
+
+        self.assertEqual(resp.status_code, 201, resp.content)
+        self.assertFalse(resp.json()['passivo'])
+        self.proposta.refresh_from_db()
+        self.assertEqual(self.proposta.stato, STATO_PROPOSTA_APPROVATA)
+        self.assertIsNone(self.proposta.bozza_staff)
+        self.assertIsNone(self.proposta.bozza_staff_at)
+
+    def test_bozza_rifiuta_payload_non_oggetto_e_proposta_chiusa(self):
+        resp = self.client.post(
+            f'/api/personaggi/api/staff/proposta/{self.proposta.pk}/bozza/',
+            [],
+            content_type='application/json',
+        )
+        self.assertEqual(resp.status_code, 400, resp.content)
+
+        self.proposta.stato = STATO_PROPOSTA_APPROVATA
+        self.proposta.save(update_fields=['stato', 'updated_at'])
+        resp = self._bozza()
+        self.assertEqual(resp.status_code, 400, resp.content)

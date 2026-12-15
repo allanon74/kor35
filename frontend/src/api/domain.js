@@ -3445,6 +3445,18 @@ export const staffApprovaProposta = (propostaId, finalData, onLogout) => {
   );
 };
 
+/** Salva il payload dell'editor sulla proposta, senza creare la tecnica. */
+export const staffSalvaBozzaProposta = (propostaId, payload, onLogout) => {
+  return fetchAuthenticated(
+    `/api/personaggi/api/staff/proposta/${propostaId}/bozza/`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    onLogout
+  );
+};
+
 // --- GESTIONE MOSTRI (TEMPLATE) ---
 
 export const staffGetMostriTemplates = (onLogout) => {
