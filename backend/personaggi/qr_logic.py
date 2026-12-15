@@ -1205,6 +1205,12 @@ def descrivi_avista_per_associazione_qr(vista_obj):
 
     pk = vista_obj.pk
 
+    from personaggi.enigma_models import Enigma
+
+    enigma = Enigma.objects.filter(pk=pk).first()
+    if enigma:
+        return _out("enigma", enigma)
+
     def _out(tipo: str, instance) -> Dict[str, Any]:
         return {
             "tipo": tipo,

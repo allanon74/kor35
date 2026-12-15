@@ -1888,6 +1888,7 @@ const MainPage = ({ token, onLogout, onSwitchToMaster }) => {
         <QrResultModal
           data={qrResultData}
           onClose={closeQrModal}
+          onReplace={setQrResultData}
           onLogout={onLogout}
           onStealSuccess={handleStealSuccess}
           onPilotRipara={handlePilotRipara}

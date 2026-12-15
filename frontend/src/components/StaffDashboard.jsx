@@ -51,6 +51,7 @@ const PunteggioResiduoManager = lazy(() => import('./editors/PunteggioResiduoMan
 const ArcanaProfilesTab = lazy(() => import('./editors/ArcanaProfilesTab'));
 const CampaignManager = lazy(() => import('./editors/CampaignManager'));
 const ManifestoManager = lazy(() => import('./editors/ManifestoManager'));
+const EnigmiManager = lazy(() => import('./editors/EnigmiManager'));
 const QrCreditoDepositoManager = lazy(() => import('./editors/QrCreditoDepositoManager'));
 const NodoManager = lazy(() => import('./editors/NodoManager'));
 const InnescoTimerManager = lazy(() => import('./editors/InnescoTimerManager'));
@@ -91,6 +92,7 @@ const STAFF_COMPONENT_MAP = {
     immagini: ImmagineManager,
     inventari: InventarioManager,
     manifesti: ManifestoManager,
+    enigmi: EnigmiManager,
     'qr-crediti': QrCreditoDepositoManager,
     nodi: NodoManager,
     'innesco-timer': InnescoTimerManager,

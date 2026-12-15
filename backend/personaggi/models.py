@@ -11452,6 +11452,15 @@ from personaggi.sondaggi_models import (  # noqa: E402, F401
     RispostaSondaggio,
     Sondaggio,
 )
+from personaggi.enigma_models import (  # noqa: E402, F401
+    Enigma,
+    EnigmaOpzione,
+    EnigmaPezzo,
+    EnigmaPremio,
+    EnigmaRispostaAccettata,
+    EnigmaSessione,
+    EnigmaSessionePezzo,
+)
 
 # ============================================================================
 # SIGNALS - Inizializzazione automatica
