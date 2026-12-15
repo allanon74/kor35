@@ -125,14 +125,45 @@ class EnigmaRimuoviView(APIView):
         return Response(rimuovi_pezzo(sessione, qr_id))
 
 
+def _richiedente_e_staff(request) -> bool:
+    """Staff di campagna, oppure utente Django staff/superuser."""
+    user = request.user
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser or user.is_staff:
+        return True
+    from gestione_plot.permissions import _get_active_campaign_for_request
+    from personaggi.models import (
+        CAMPAGNA_ROLE_HEAD_MASTER,
+        CAMPAGNA_ROLE_MASTER,
+        CAMPAGNA_ROLE_STAFFER,
+        CampagnaUtente,
+    )
+
+    campagna = _get_active_campaign_for_request(request)
+    if campagna is None:
+        return False
+    ruolo = (
+        CampagnaUtente.objects.filter(user=user, campagna=campagna, attivo=True)
+        .values_list("ruolo", flat=True)
+        .first()
+    )
+    return ruolo in (CAMPAGNA_ROLE_STAFFER, CAMPAGNA_ROLE_MASTER, CAMPAGNA_ROLE_HEAD_MASTER)
+
+
 class EnigmaAggiungiView(APIView):
-    """Inserisce un QR nella sequenza senza eseguirne l'effetto (campo id, oltre alla scansione)."""
+    """Inserisce un QR nella sequenza dal codice. Solo staff: i giocatori scansionano."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request, sid):
         from personaggi.enigma_service import aggiungi_pezzo
 
+        if not _richiedente_e_staff(request):
+            return Response(
+                {"error": "Solo lo staff può inserire un QR dal codice."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         sessione = _sessione_del_giocatore(request, sid)
         if sessione is None:
             return Response({"error": "Sessione non tua."}, status=status.HTTP_403_FORBIDDEN)

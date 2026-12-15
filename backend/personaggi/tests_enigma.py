@@ -186,6 +186,44 @@ class EnigmaApiTests(TestCase):
         self.assertEqual(di_nuovo.data["dati"]["stato"], "attivazione")
         self.assertEqual(Oggetto.objects.filter(nome="Chiave enigma").count(), 1)
 
+    def test_inserimento_per_codice_solo_staff(self):
+        pezzi = [QrCode.objects.create() for _ in range(3)]
+        enigma = Enigma.objects.create(
+            nome="Codice",
+            testo="Tre pezzi",
+            tipo=Enigma.TIPO_SEQUENZA,
+            ordine_rilevante=False,
+            modalita_soluzione=Enigma.SOLUZIONE_ESATTA,
+            extra=Enigma.EXTRA_IGNORA,
+        )
+        for i, qr in enumerate(pezzi):
+            enigma.pezzi.create(qr_code=qr, ordine=i)
+        trigger = QrCode.objects.create(vista=enigma)
+        scan = self._scan(trigger)
+        sid = scan.data["dati"]["sessione_id"]
+
+        negato = self.client.post(
+            f"/api/personaggi/api/enigmi/sessione/{sid}/aggiungi/",
+            {"qr_code_id": pezzi[0].id},
+            format="json",
+        )
+        self.assertEqual(negato.status_code, 403)
+        self.assertEqual(EnigmaSessione.objects.get(pk=sid).inserimenti.count(), 0)
+
+        via_scan = self._scan(pezzi[0])
+        self.assertEqual(via_scan.data["dati"]["pezzi"][0]["qr_code_id"], pezzi[0].id)
+
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        concesso = self.client.post(
+            f"/api/personaggi/api/enigmi/sessione/{sid}/aggiungi/",
+            {"qr_code_id": pezzi[1].id},
+            format="json",
+        )
+        self.assertEqual(concesso.status_code, 200)
+        ids = [p["qr_code_id"] for p in concesso.data["dati"]["pezzi"]]
+        self.assertEqual(ids, [pezzi[0].id, pezzi[1].id])
+
     def test_staff_rifiuta_sequenza_corta(self):
         staff = User.objects.create_superuser(username="masterenigma", password="pass", email="m@kor.test")
         client = APIClient()

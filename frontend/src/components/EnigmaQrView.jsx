@@ -25,7 +25,8 @@ const bottone = 'w-full min-h-11 rounded-lg px-3 py-2 text-sm font-bold';
  */
 const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara, onPilotRicarica, onPilotSabota, pilotRepairing, pilotRecharging, pilotSaboting }) => {
   const dati = data?.dati || {};
-  const { selectedCharacterId } = useCharacter();
+  const { selectedCharacterId, isCampaignStaffer, isDjangoStaff, isGlobalSuperuser } = useCharacter();
+  const puoInserireCodice = Boolean(isCampaignStaffer || isDjangoStaff || isGlobalSuperuser);
   const [testo, setTesto] = useState('');
   const [scelta, setScelta] = useState('');
   const [scelte, setScelte] = useState(() => new Set());
@@ -195,26 +196,28 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
               <Scan className="mr-2 inline" size={16} /> Scansiona un pezzo
             </button>
           )}
-          <div className="flex gap-2">
-            <input
-              value={manuale}
-              onChange={(e) => setManuale(e.target.value)}
-              placeholder="oppure incolla l'id del QR"
-              className="min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-sm"
-            />
-            <button
-              type="button"
-              className="min-h-11 shrink-0 rounded-lg bg-gray-700 px-3 text-sm font-bold"
-              onClick={() => {
-                const id = normalizeScannedQrId(manuale);
-                if (!id) return;
-                setManuale('');
-                esegui(() => enigmaAggiungi(dati.sessione_id, id, onLogout));
-              }}
-            >
-              Aggiungi
-            </button>
-          </div>
+          {puoInserireCodice ? (
+            <div className="flex gap-2">
+              <input
+                value={manuale}
+                onChange={(e) => setManuale(e.target.value)}
+                placeholder="oppure incolla l'id del QR"
+                className="min-w-0 flex-1 rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-sm"
+              />
+              <button
+                type="button"
+                className="min-h-11 shrink-0 rounded-lg bg-gray-700 px-3 text-sm font-bold"
+                onClick={() => {
+                  const id = normalizeScannedQrId(manuale);
+                  if (!id) return;
+                  setManuale('');
+                  esegui(() => enigmaAggiungi(dati.sessione_id, id, onLogout));
+                }}
+              >
+                Aggiungi
+              </button>
+            </div>
+          ) : null}
           <p className="text-xs text-gray-500">
             Finché la sessione è aperta, anche lo scanner principale mette i QR in questa sequenza e non ne attiva l’effetto.
           </p>
