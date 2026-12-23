@@ -5,13 +5,32 @@
 - **PWA** = canale universale (iOS, Windows, browser) con tutte le funzioni.
 - **App Android** = wrapper Capacitor della stessa PWA + bridge nativi (FCM, in futuro chiamate in arrivo / audio background).
 
-## Stato attuale (spike)
+## Stato attuale
 
 - Progetto `frontend/android/` (appId `nativeapp.kor35.it`, nome UI **KOR35**).
+- Capacitor **8.7.x** (core/android/cli). Non passare a Capacitor 9 senza aggiornare AGP/Gradle.
 - `capacitor.config.json` con `server.url` default `https://www.kor35.it` (override `CAPACITOR_SERVER_URL` per edge).
 - Detection: `isNativeApp()` / `data-kor35-native`.
 - Push unificato: in app → FCM; in browser → Web Push.
 - Backend: `FcmDeviceToken` + `POST /api/personaggi/api/fcm/register/` + invio FCM **HTTP v1** (service account).
+- APK `versionName` 1.1.0 / `versionCode` 2.
+
+### Funzionalità nella shell Android
+
+La UI di gioco è la stessa PWA (WebView su `server.url`). Il nativo copre ciò che il browser fa male.
+
+| Funzione | Come | Note |
+|---|---|---|
+| Login locale + SSO Arcana | WebView + `allowNavigation` Arcana | ticket `/login` e `kor35://login` |
+| QR, enigmi, foto, storie | `CAMERA` + file chooser WebView | senza permesso CAMERA lo scan fallisce |
+| Microfono / chiamate vocali | `RECORD_AUDIO` + WebRTC | full-screen Telecom ancora da fare |
+| Push messaggi e chiamate | FCM (`@capacitor/push-notifications`) | serve `google-services.json` in build |
+| Tap notifica | `nativeIncomingCallBridge` | apre Messaggi / overlay chiamata |
+| Safe area Android 15+ | SystemBars CSS `--safe-area-inset-*` | inset dentro header, non padding nativo |
+| Iscrizione evento PayPal | SDK JS PayPal | `allowNavigation` include `*.paypal.com` |
+| Pasti in game / PayPal.me | link esterni | restano in WebView se in allowlist |
+| Mappe / PDF / target=_blank | browser di sistema | Capacitor apre fuori se non in allowlist |
+| Galleria | file picker | `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` |
 
 ## Prerequisiti host sviluppatore
 
