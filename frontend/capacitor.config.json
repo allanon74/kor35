@@ -19,7 +19,15 @@
       "*.arcanadomine.it",
       "10.42.0.1",
       "192.168.*.*",
-      "10.*.*.*"
+      "10.*.*.*",
+      "mirror.kor35.it",
+      "*.paypal.com",
+      "paypal.com",
+      "www.paypal.com",
+      "www.sandbox.paypal.com",
+      "paypal.me",
+      "www.paypal.me",
+      "*.paypalobjects.com"
     ]
   },
   "android": {
