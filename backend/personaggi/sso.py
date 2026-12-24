@@ -1,19 +1,14 @@
 import base64
 import hashlib
-import json
 import logging
 import secrets
-from urllib.parse import urlencode
-from urllib.parse import urlparse, urlunparse
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse, urlunparse
 
-import requests
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.db import transaction
 from django.http import HttpResponseRedirect
-from django.urls import reverse
 from django.utils.text import slugify
 from rest_framework import permissions, status
 from rest_framework.permissions import IsAuthenticated, IsAdminUser
@@ -21,6 +16,19 @@ from rest_framework.authtoken.models import Token
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from personaggi.arcana_oidc import (
+    ArcanaOIDCError,
+    authorization_redirect_url,
+    email_is_verified,
+    end_session_url,
+    exchange_authorization_code,
+    fetch_userinfo,
+    issuer_url,
+    merge_oidc_profile,
+    probe_oidc_reachable,
+    requested_scopes,
+    verify_id_token,
+)
 from personaggi.campaigns import ensure_user_in_base_campaign
 from personaggi.models import ArcanaSSOIdentity
 
@@ -28,67 +36,6 @@ from personaggi.models import ArcanaSSOIdentity
 STATE_CACHE_PREFIX = "arcana:sso:state:"
 TICKET_CACHE_PREFIX = "arcana:sso:ticket:"
 logger = logging.getLogger(__name__)
-
-
-def _jwt_payload_unverified(token: str) -> dict:
-    """
-    Decodifica il payload di un JWT senza verificare la firma.
-    Usato solo per confrontare sub/claim con /userinfo (stesso token appena emesso da /token).
-    """
-    token = (token or "").strip()
-    if not token or token.count(".") < 2:
-        return {}
-    try:
-        _, payload_b64, *_ = token.split(".")
-        pad = "=" * ((4 - len(payload_b64) % 4) % 4)
-        raw = base64.urlsafe_b64decode(payload_b64 + pad)
-        data = json.loads(raw.decode("utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
-
-
-def _norm_arcana_sub(value) -> str:
-    if value is None:
-        return ""
-    return str(value).strip()
-
-
-def _merge_arcana_profile_with_jwt(profile: dict, token_data: dict, access_token: str) -> dict:
-    """
-    Se access_token o id_token (JWT) contengono un sub diverso da /userinfo,
-    si assume che i claim del token riflettano il grant OAuth e hanno precedenza sul mapping locale.
-    (Mitigazione se /userinfo lato AD è incoerente col token.)
-    """
-    id_tok = (token_data.get("id_token") or "").strip()
-    claims = _jwt_payload_unverified(id_tok) if id_tok else {}
-    if not claims.get("sub"):
-        claims = _jwt_payload_unverified(access_token or "")
-    if not claims:
-        return profile
-
-    jwt_sub = _norm_arcana_sub(claims.get("sub"))
-    info_sub = _norm_arcana_sub(profile.get("sub")) or _norm_arcana_sub(profile.get("arcanadomine_id"))
-    if not jwt_sub:
-        return profile
-    if info_sub and jwt_sub == info_sub:
-        return profile
-
-    merged = dict(profile)
-    if info_sub and jwt_sub != info_sub:
-        logger.error(
-            "Arcana SSO: sub da /userinfo (%s) diverso da sub nei claim JWT (%s). "
-            "Uso il sub del token per il mapping locale.",
-            info_sub,
-            jwt_sub,
-        )
-    merged["sub"] = jwt_sub
-    if claims.get("arcanadomine_id") is not None:
-        merged["arcanadomine_id"] = claims["arcanadomine_id"]
-    for key in ("email", "username", "nome", "cognome", "preferred_username"):
-        if claims.get(key) not in (None, ""):
-            merged[key] = claims[key]
-    return merged
 
 
 def _base64url(data: bytes) -> str:
@@ -100,28 +47,10 @@ def _pkce_challenge(verifier: str) -> str:
     return _base64url(digest)
 
 
-def _normalize_base_url() -> str:
-    return str(getattr(settings, "ARCANA_SSO_BASE_URL", "") or "").strip().rstrip("/")
-
-
-def _arcana_site_root() -> str:
-    """
-    Ritorna la root del sito Arcana partendo da ARCANA_SSO_BASE_URL
-    (es. https://www.arcanadomine.it/wp-json/ad-sso/v2 -> https://www.arcanadomine.it).
-    """
-    base = _normalize_base_url()
-    if not base:
-        return ""
-    parsed = urlparse(base)
-    if not parsed.scheme or not parsed.netloc:
-        return ""
-    return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")).rstrip("/")
-
-
 def _client_registered_origin() -> str:
     """
     Origin della redirect_uri registrata su Arcana per questo client.
-    Serve per costruire return_to compatibile con la whitelist AD.
+    Serve per costruire return_to / logout compatibili con la whitelist AD.
     """
     redirect_uri = str(getattr(settings, "ARCANA_SSO_REDIRECT_URI", "") or "").strip()
     if not redirect_uri:
@@ -130,22 +59,6 @@ def _client_registered_origin() -> str:
     if not parsed.scheme or not parsed.netloc:
         return ""
     return urlunparse((parsed.scheme, parsed.netloc, "", "", "", "")).rstrip("/")
-
-
-def _arcana_sso_login_fresh_url(request, next_path: str) -> str:
-    """
-    URL assoluto di /api/auth/arcana/login/?fresh=1&next=... con host della redirect_uri registrata.
-    Così l'origin di return_to coincide con la whitelist AD anche dietro proxy (Host senza www, IP interno, ecc.).
-    """
-    qs = urlencode({"fresh": "1", "next": next_path})
-    try:
-        path = reverse("arcana-sso-login")
-    except Exception:
-        path = request.path
-    client_origin = _client_registered_origin()
-    if client_origin:
-        return f"{client_origin}{path}?{qs}"
-    return request.build_absolute_uri(f"{path}?{qs}")
 
 
 def _frontend_login_url(request) -> str:
@@ -163,8 +76,8 @@ def _frontend_login_url(request) -> str:
 
 def _arcana_ruoli_tokens(raw) -> list[str]:
     """
-    Normalizza il campo ruoli del profilo AD (stringa, lista JSON tipo ["registrato"], ecc.)
-    in token minuscoli per i controlli di conformità.
+    Normalizza il campo ruoli del profilo AD legacy (stringa, lista JSON, ecc.)
+    in token minuscoli per i controlli di conformità sui profili già salvati.
     """
     if raw is None:
         return []
@@ -191,15 +104,30 @@ def _build_unique_username(raw: str) -> str:
     return candidate
 
 
+def _profile_username_hint(profile: dict, email: str, sub: str) -> str:
+    return (
+        str(profile.get("preferred_username") or "").strip()
+        or str(profile.get("username") or "").strip()
+        or str(profile.get("name") or "").strip()
+        or (email.split("@")[0] if email else "")
+        or f"arcana-{sub}"
+    )
+
+
+def _profile_names(profile: dict) -> tuple[str, str]:
+    first_name = str(profile.get("given_name") or profile.get("nome") or "").strip()
+    last_name = str(profile.get("family_name") or profile.get("cognome") or "").strip()
+    return first_name, last_name
+
+
 def _upsert_local_user(profile: dict) -> User:
     sub = str(profile.get("sub") or profile.get("arcanadomine_id") or "").strip()
     if not sub:
-        raise ValueError("Profilo /userinfo senza sub")
+        raise ValueError("Profilo OIDC senza sub")
 
     email = (profile.get("email") or "").strip().lower()
-    username_hint = (profile.get("username") or email.split("@")[0] or f"arcana-{sub}").strip()
-    first_name = (profile.get("nome") or "").strip()
-    last_name = (profile.get("cognome") or "").strip()
+    username_hint = _profile_username_hint(profile, email, sub)
+    first_name, last_name = _profile_names(profile)
 
     with transaction.atomic():
         identity = ArcanaSSOIdentity.objects.select_related("user").filter(provider_sub=sub).first()
@@ -210,36 +138,48 @@ def _upsert_local_user(profile: dict) -> User:
             if email:
                 candidate = User.objects.filter(email__iexact=email).first()
                 if candidate:
-                    # Safety: non collegare automaticamente via email se l'utente
-                    # è già associato a un altro provider_sub Arcana.
-                    has_other_identity = ArcanaSSOIdentity.objects.filter(user=candidate).exclude(provider_sub=sub).exists()
-                    if has_other_identity:
+                    existing_identity = (
+                        ArcanaSSOIdentity.objects.select_related("user")
+                        .filter(user=candidate)
+                        .first()
+                    )
+                    if existing_identity and existing_identity.provider_sub != sub:
+                        # Migrazione dal vecchio SSO WordPress: il sub può cambiare,
+                        # l'email verificata resta il collegamento stabile.
                         logger.warning(
-                            "Arcana SSO email collision: email=%s already linked to another Arcana identity. "
-                            "Creating a fresh local user for sub=%s.",
-                            email,
+                            "Arcana SSO: aggiorno provider_sub da %s a %s per user=%s",
+                            existing_identity.provider_sub,
                             sub,
+                            candidate.username,
                         )
+                        existing_identity.provider_sub = sub
+                        existing_identity.save(update_fields=["provider_sub", "updated_at"])
+                        identity = existing_identity
+                        user = candidate
+                    elif existing_identity:
+                        identity = existing_identity
+                        user = candidate
                     else:
                         user = candidate
-            if user is None:
-                user = User.objects.create(
-                    username=_build_unique_username(username_hint),
-                    email=email,
-                    first_name=first_name,
-                    last_name=last_name,
-                    is_active=True,
-                )
-                user.set_unusable_password()
-                user.save(update_fields=["password"])
+            if identity is None:
+                if user is None:
+                    user = User.objects.create(
+                        username=_build_unique_username(username_hint),
+                        email=email,
+                        first_name=first_name,
+                        last_name=last_name,
+                        is_active=True,
+                    )
+                    user.set_unusable_password()
+                    user.save(update_fields=["password"])
 
-            ArcanaSSOIdentity.objects.create(
-                user=user,
-                provider_sub=sub,
-                email_snapshot=email,
-                username_snapshot=username_hint,
-                ad_profile_json=profile or {},
-            )
+                identity = ArcanaSSOIdentity.objects.create(
+                    user=user,
+                    provider_sub=sub,
+                    email_snapshot=email,
+                    username_snapshot=username_hint,
+                    ad_profile_json=profile or {},
+                )
 
         dirty_fields = []
         if email and user.email != email:
@@ -257,7 +197,7 @@ def _upsert_local_user(profile: dict) -> User:
         if dirty_fields:
             user.save(update_fields=dirty_fields)
 
-        ArcanaSSOIdentity.objects.filter(provider_sub=sub).update(
+        ArcanaSSOIdentity.objects.filter(pk=identity.pk).update(
             email_snapshot=email,
             username_snapshot=username_hint,
             ad_profile_json=profile or {},
@@ -269,6 +209,15 @@ def _upsert_local_user(profile: dict) -> User:
     return user
 
 
+def _sso_config_or_error():
+    issuer = issuer_url()
+    client_id = str(getattr(settings, "ARCANA_SSO_CLIENT_ID", "") or "").strip()
+    redirect_uri = str(getattr(settings, "ARCANA_SSO_REDIRECT_URI", "") or "").strip()
+    if not (issuer and client_id and redirect_uri):
+        return None
+    return issuer, client_id, redirect_uri
+
+
 class ArcanaSSOLoginStartView(APIView):
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -277,40 +226,23 @@ class ArcanaSSOLoginStartView(APIView):
         if not getattr(settings, "ARCANA_SSO_ENABLED", False):
             return Response({"error": "Arcana SSO non abilitato"}, status=status.HTTP_503_SERVICE_UNAVAILABLE)
 
-        base_url = _normalize_base_url()
-        client_id = str(getattr(settings, "ARCANA_SSO_CLIENT_ID", "") or "").strip()
-        redirect_uri = str(getattr(settings, "ARCANA_SSO_REDIRECT_URI", "") or "").strip()
-        if not (base_url and client_id and redirect_uri):
+        config = _sso_config_or_error()
+        if not config:
             return Response({"error": "Configurazione SSO incompleta"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        _issuer, client_id, redirect_uri = config
 
         next_path = (request.GET.get("next") or "/app").strip() or "/app"
         if not next_path.startswith("/"):
             next_path = "/app"
-        force_fresh = str(request.GET.get("fresh") or "").strip() == "1"
-
-        # Hard guard contro sessioni AD "sticky":
-        # al primo passaggio eseguiamo sempre logout front-channel su Arcana,
-        # poi torniamo qui con fresh=1 per avviare /authorize.
-        if not force_fresh:
-            arcana_root = _arcana_site_root()
-            if arcana_root and client_id:
-                return_to = _arcana_sso_login_fresh_url(request, next_path)
-                logout_params = urlencode(
-                    {
-                        "ad_sso_logout": "1",
-                        "client_id": client_id,
-                        "return_to": return_to,
-                    }
-                )
-                return HttpResponseRedirect(f"{arcana_root}/?{logout_params}")
 
         verifier = _base64url(secrets.token_bytes(64))
         state = _base64url(secrets.token_bytes(24))
+        nonce = _base64url(secrets.token_bytes(24))
         challenge = _pkce_challenge(verifier)
 
         cache.set(
             f"{STATE_CACHE_PREFIX}{state}",
-            {"code_verifier": verifier, "next_path": next_path},
+            {"code_verifier": verifier, "nonce": nonce, "next_path": next_path},
             timeout=600,
         )
 
@@ -319,9 +251,10 @@ class ArcanaSSOLoginStartView(APIView):
             "client_id": client_id,
             "redirect_uri": redirect_uri,
             "state": state,
+            "nonce": nonce,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
-            "scope": "openid profile",
+            "scope": requested_scopes(),
             # Forza la schermata di login Arcana per evitare riuso silenzioso
             # di una sessione già aperta con un altro account.
             "prompt": "login",
@@ -329,8 +262,12 @@ class ArcanaSSOLoginStartView(APIView):
         max_age = str(getattr(settings, "ARCANA_SSO_AUTHORIZE_MAX_AGE", "") or "").strip()
         if max_age:
             auth_params["max_age"] = max_age
-        params = urlencode(auth_params)
-        return HttpResponseRedirect(f"{base_url}/authorize?{params}")
+        try:
+            return HttpResponseRedirect(authorization_redirect_url(auth_params))
+        except ArcanaOIDCError:
+            logger.exception("Arcana SSO: discovery OIDC fallita in login")
+            login_url = _frontend_login_url(request)
+            return HttpResponseRedirect(f"{login_url}?arcana_error=discovery_failed")
 
 
 class ArcanaSSOCallbackView(APIView):
@@ -339,10 +276,20 @@ class ArcanaSSOCallbackView(APIView):
 
     def get(self, request):
         login_url = _frontend_login_url(request)
+        oauth_error = (request.GET.get("error") or "").strip()
+        if oauth_error:
+            logger.warning("Arcana SSO callback error=%s", oauth_error)
+            return HttpResponseRedirect(f"{login_url}?arcana_error=callback_failed")
+
         code = (request.GET.get("code") or "").strip()
         state = (request.GET.get("state") or "").strip()
         if not code or not state:
             return HttpResponseRedirect(f"{login_url}?arcana_error=missing_code_or_state")
+
+        expected_issuer = issuer_url()
+        callback_iss = (request.GET.get("iss") or "").strip().rstrip("/")
+        if callback_iss and expected_issuer and callback_iss != expected_issuer:
+            return HttpResponseRedirect(f"{login_url}?arcana_error=invalid_issuer")
 
         state_key = f"{STATE_CACHE_PREFIX}{state}"
         state_data = cache.get(state_key)
@@ -350,57 +297,51 @@ class ArcanaSSOCallbackView(APIView):
         if not state_data:
             return HttpResponseRedirect(f"{login_url}?arcana_error=invalid_state")
 
-        base_url = _normalize_base_url()
         client_id = str(getattr(settings, "ARCANA_SSO_CLIENT_ID", "") or "").strip()
         client_secret = str(getattr(settings, "ARCANA_SSO_CLIENT_SECRET", "") or "").strip()
         redirect_uri = str(getattr(settings, "ARCANA_SSO_REDIRECT_URI", "") or "").strip()
 
         try:
-            token_res = requests.post(
-                f"{base_url}/token",
-                data={
-                    "grant_type": "authorization_code",
-                    "code": code,
-                    "redirect_uri": redirect_uri,
-                    "client_id": client_id,
-                    "client_secret": client_secret,
-                    "code_verifier": state_data["code_verifier"],
-                },
-                timeout=12,
+            token_data = exchange_authorization_code(
+                code=code,
+                redirect_uri=redirect_uri,
+                client_id=client_id,
+                client_secret=client_secret,
+                code_verifier=state_data["code_verifier"],
             )
-            token_res.raise_for_status()
-            token_data = token_res.json()
-            access_token = token_data.get("access_token")
-            if not access_token:
-                return HttpResponseRedirect(f"{login_url}?arcana_error=missing_access_token")
+            id_token = str(token_data.get("id_token") or "").strip()
+            if not id_token:
+                return HttpResponseRedirect(f"{login_url}?arcana_error=missing_id_token")
 
-            userinfo_res = requests.get(
-                f"{base_url}/userinfo",
-                headers={
-                    "Authorization": f"Bearer {access_token}",
-                    "Cache-Control": "no-cache",
-                },
-                timeout=12,
+            id_claims = verify_id_token(
+                id_token,
+                nonce=str(state_data.get("nonce") or ""),
+                client_id=client_id,
+                issuer=expected_issuer,
             )
-            userinfo_res.raise_for_status()
-            profile = userinfo_res.json()
-            profile = _merge_arcana_profile_with_jwt(profile, token_data, access_token)
-            jwt_dbg = _jwt_payload_unverified((token_data.get("id_token") or "").strip() or access_token)
-            logger.warning(
-                "Arcana callback userinfo: sub=%s email=%s username=%s | jwt_sub=%s",
-                profile.get("sub") or profile.get("arcanadomine_id"),
+            access_token = str(token_data.get("access_token") or "").strip()
+            userinfo = fetch_userinfo(access_token) if access_token else {}
+            profile = merge_oidc_profile(id_claims, userinfo)
+            if not email_is_verified(profile):
+                return HttpResponseRedirect(f"{login_url}?arcana_error=email_not_verified")
+
+            logger.info(
+                "Arcana callback OIDC: sub=%s email=%s username=%s",
+                profile.get("sub"),
                 profile.get("email"),
-                profile.get("username"),
-                _norm_arcana_sub(jwt_dbg.get("sub")) or None,
+                profile.get("preferred_username") or profile.get("username"),
             )
             user = _upsert_local_user(profile)
-            logger.warning(
+            logger.info(
                 "Arcana callback mapped local user: username=%s email=%s id=%s",
                 user.username,
                 user.email,
                 user.id,
             )
             local_token, _ = Token.objects.get_or_create(user=user)
+        except ArcanaOIDCError:
+            logger.exception("Arcana SSO callback OIDC failed")
+            return HttpResponseRedirect(f"{login_url}?arcana_error=callback_failed")
         except Exception:
             logger.exception("Arcana SSO callback failed")
             return HttpResponseRedirect(f"{login_url}?arcana_error=callback_failed")
@@ -464,12 +405,35 @@ class ArcanaSSOPasswordStatusView(APIView):
                 "label": "Non loggato con AD",
                 "color": "red",
                 "raw_ruoli": None,
+                "membership": None,
             }
 
         profile = identity.ad_profile_json or {}
+        membership = profile.get("membership")
+        if isinstance(membership, dict):
+            year = membership.get("year")
+            if membership.get("valid") is True:
+                label = "In regola con AD"
+                if year:
+                    label = f"In regola con AD ({year})"
+                return {
+                    "code": "compliant",
+                    "label": label,
+                    "color": "green",
+                    "raw_ruoli": profile.get("Ruoli", profile.get("ruoli")),
+                    "membership": membership,
+                }
+            return {
+                "code": "not_compliant",
+                "label": "Non in regola con AD",
+                "color": "yellow",
+                "raw_ruoli": profile.get("Ruoli", profile.get("ruoli")),
+                "membership": membership,
+            }
+
         raw_ruoli = profile.get("Ruoli", profile.get("ruoli"))
         tokens = _arcana_ruoli_tokens(raw_ruoli)
-        # Solo "registrato" (anche come unico elemento di lista, es. ["registrato"]) = non in regola.
+        # Profili legacy WordPress: solo "registrato" = non in regola.
         not_compliant = (not tokens) or all(t == "registrato" for t in tokens)
         if not_compliant:
             return {
@@ -477,6 +441,7 @@ class ArcanaSSOPasswordStatusView(APIView):
                 "label": "Non in regola con AD",
                 "color": "yellow",
                 "raw_ruoli": raw_ruoli,
+                "membership": None,
             }
 
         return {
@@ -484,6 +449,7 @@ class ArcanaSSOPasswordStatusView(APIView):
             "label": "In regola con AD",
             "color": "green",
             "raw_ruoli": raw_ruoli,
+            "membership": None,
         }
 
 
@@ -505,6 +471,23 @@ class ArcanaSSOSetLocalPasswordView(APIView):
         request.user.save(update_fields=["password"])
         ArcanaSSOIdentity.objects.filter(user=request.user).update(local_password_configured=True)
         return Response({"message": "Password locale impostata con successo."}, status=status.HTTP_200_OK)
+
+
+def _hr_profile_fields(profile: dict) -> dict:
+    membership = profile.get("membership") if isinstance(profile.get("membership"), dict) else None
+    return {
+        "sub": profile.get("sub"),
+        "arcanadomine_id": profile.get("arcanadomine_id") or profile.get("sub"),
+        "username": profile.get("preferred_username") or profile.get("username") or profile.get("name"),
+        "nome": profile.get("given_name") or profile.get("nome"),
+        "cognome": profile.get("family_name") or profile.get("cognome"),
+        "email": profile.get("email"),
+        "email_verified": profile.get("email_verified"),
+        "membership": membership,
+        "ruoli": profile.get("ruoli"),
+        "tipologia": profile.get("tipologia"),
+        "stato": profile.get("stato"),
+    }
 
 
 class ArcanaSSOStaffProfilesView(APIView):
@@ -537,34 +520,11 @@ class ArcanaSSOStaffProfilesView(APIView):
                         "is_superuser": bool(user.is_superuser),
                         "has_local_password": bool(identity.local_password_configured),
                     },
-                    "arcana_profile_hr": {
-                        "sub": profile.get("sub"),
-                        "arcanadomine_id": profile.get("arcanadomine_id"),
-                        "username": profile.get("username"),
-                        "nome": profile.get("nome"),
-                        "cognome": profile.get("cognome"),
-                        "email": profile.get("email"),
-                        "ruoli": profile.get("ruoli"),
-                        "tipologia": profile.get("tipologia"),
-                        "stato": profile.get("stato"),
-                    },
+                    "arcana_profile_hr": _hr_profile_fields(profile),
                     "arcana_profile_json": profile,
                 }
             )
         return Response(results, status=status.HTTP_200_OK)
-
-
-def _probe_arcana_reachable() -> bool:
-    """Verifica se l'endpoint base Arcana risponde (rete / DNS / TLS)."""
-    base = _normalize_base_url()
-    if not base:
-        return False
-    url = f"{base.rstrip('/')}/"
-    try:
-        r = requests.get(url, timeout=3.5, allow_redirects=True)
-        return r.status_code < 500
-    except Exception:
-        return False
 
 
 class ArcanaSSOStatusView(APIView):
@@ -575,14 +535,14 @@ class ArcanaSSOStatusView(APIView):
 
     def get(self, request):
         enabled = bool(getattr(settings, "ARCANA_SSO_ENABLED", False))
-        reachable = _probe_arcana_reachable() if enabled else False
+        reachable = probe_oidc_reachable() if enabled else False
         return Response({"enabled": enabled, "reachable": reachable}, status=status.HTTP_200_OK)
 
 
 class ArcanaSSOFrontChannelLogoutView(APIView):
     """
-    Logout federato su Arcana Domine:
-    - invalida la sessione WP Arcana nel browser
+    Logout federato OIDC su Arcana Domine:
+    - chiude la sessione IdP nel browser
     - ritorna alla pagina richiesta (default login frontend KOR35)
     """
 
@@ -591,7 +551,6 @@ class ArcanaSSOFrontChannelLogoutView(APIView):
 
     def get(self, request):
         client_id = str(getattr(settings, "ARCANA_SSO_CLIENT_ID", "") or "").strip()
-        arcana_root = _arcana_site_root()
         return_to_raw = (request.GET.get("return_to") or "/login").strip() or "/login"
         client_origin = _client_registered_origin()
         if return_to_raw.startswith("/"):
@@ -601,13 +560,9 @@ class ArcanaSSOFrontChannelLogoutView(APIView):
                 return_to = request.build_absolute_uri(return_to_raw)
         else:
             return_to = return_to_raw
-        if not (client_id and arcana_root):
+        if not client_id:
             return HttpResponseRedirect(return_to)
-        params = urlencode(
-            {
-                "ad_sso_logout": "1",
-                "client_id": client_id,
-                "return_to": return_to,
-            }
-        )
-        return HttpResponseRedirect(f"{arcana_root}/?{params}")
+        logout_url = end_session_url(return_to=return_to, client_id=client_id)
+        if not logout_url:
+            return HttpResponseRedirect(return_to)
+        return HttpResponseRedirect(logout_url)
