@@ -13,7 +13,7 @@
 - Detection: `isNativeApp()` / `data-kor35-native`.
 - Push unificato: in app → FCM; in browser → Web Push.
 - Backend: `FcmDeviceToken` + `POST /api/personaggi/api/fcm/register/` + invio FCM **HTTP v1** (service account).
-- APK `versionName` 1.1.0 / `versionCode` 2.
+- APK `versionName` 1.1.1 / `versionCode` 3.
 
 ### Funzionalità nella shell Android
 
