@@ -139,7 +139,7 @@ export default function AndroidAppDownloadPage() {
           ) : null}
           <ol className="list-decimal pl-5 space-y-2 text-sm text-stone-800">
             <li>Apri questa pagina dal telefono Android (Chrome va bene).</li>
-            <li>Tocca <strong>Scarica APK</strong> e attendi il file <span className="font-mono">kor35-android.apk</span>.</li>
+            <li>Tocca <strong>Scarica APK</strong> e attendi il file <span className="font-mono">kor35-android.apk</span>. Dentro l&apos;app il download compare nella barra delle notifiche.</li>
             <li>
               Apri il file scaricato. Se Android lo blocca: Impostazioni → consenti installazione
               da questa origine (Chrome o File).

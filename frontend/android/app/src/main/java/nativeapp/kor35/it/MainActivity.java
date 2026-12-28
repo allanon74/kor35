@@ -1,13 +1,19 @@
 package nativeapp.kor35.it;
 
+import android.app.DownloadManager;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.URLUtil;
+import android.widget.Toast;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
@@ -36,6 +42,49 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         applyChromeBackground();
         styleSystemBars();
+        installApkDownloadListener();
+    }
+
+    /**
+     * La WebView Capacitor non salva i file da sola: senza DownloadListener il
+     * pulsante «Scarica APK» non produce alcun file dentro la shell.
+     */
+    private void installApkDownloadListener() {
+        if (getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        getBridge().getWebView().setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+            try {
+                String filename = URLUtil.guessFileName(url, contentDisposition, mimeType);
+                if (filename == null || filename.isBlank() || !filename.toLowerCase().endsWith(".apk")) {
+                    filename = "kor35-android.apk";
+                }
+                DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+                request.setMimeType(
+                    mimeType == null || mimeType.isBlank()
+                        ? "application/vnd.android.package-archive"
+                        : mimeType
+                );
+                if (userAgent != null && !userAgent.isBlank()) {
+                    request.addRequestHeader("User-Agent", userAgent);
+                }
+                request.setTitle(filename);
+                request.setDescription("Download APK KOR35");
+                request.setNotificationVisibility(
+                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                );
+                request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, filename);
+                DownloadManager manager = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+                if (manager == null) {
+                    Toast.makeText(this, "Download non disponibile su questo telefono.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                manager.enqueue(request);
+                Toast.makeText(this, "Download avviato: apri la notifica per installare.", Toast.LENGTH_LONG).show();
+            } catch (Exception error) {
+                Toast.makeText(this, "Download APK non riuscito.", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     /** Fondo scuro anche su window/layout/WebView: nessuna banda chiara ai bordi. */
