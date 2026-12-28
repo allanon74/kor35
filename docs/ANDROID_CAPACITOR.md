@@ -37,6 +37,9 @@ La UI di gioco è la stessa PWA (WebView su `server.url`). Il nativo copre ciò 
 1. Node 20+ e Android Studio (SDK recente, JDK 21).
 2. Progetto Firebase con app Android `nativeapp.kor35.it`.
 3. Copiare `google-services.json` in `frontend/android/app/` (gitignored).
+   Non si compila: Firebase Console → Impostazioni progetto → Le tue app →
+   app Android `nativeapp.kor35.it` → **google-services.json**.
+   Senza quel file `make android-apk` si ferma: la shell crasherebbe alla registrazione FCM.
 4. Backend: **FCM HTTP v1** (non usare la Legacy API — in Console risulta *Disabilitata*).
 
 ### Firebase: Legacy disabilitata → HTTP v1

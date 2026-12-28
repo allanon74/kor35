@@ -4050,22 +4050,21 @@ export const getAndroidAppManifest = async () => {
 };
 
 export const downloadAndroidApk = async () => {
-  const response = await fetch('/api/plot/api/android-app/download/', {
+  // Navigazione diretta: la WebView Android non salva i download blob.
+  // Il ticket breve autorizza anche il download "solo staff" senza header.
+  const response = await fetch('/api/plot/api/android-app/ticket/', {
     method: 'GET',
     headers: androidAppAuthHeaders(),
   });
   if (!response.ok) {
     throw new Error('Download APK non autorizzato o non disponibile.');
   }
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'kor35-android.apk';
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
+  const data = await response.json();
+  const url = String(data?.download_url || '').trim();
+  if (!url.startsWith('/api/plot/api/android-app/download/')) {
+    throw new Error('URL download APK non valido.');
+  }
+  window.location.assign(url);
 };
 
 export const getStaffAndroidApp = (onLogout) =>

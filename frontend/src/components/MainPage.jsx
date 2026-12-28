@@ -1644,8 +1644,6 @@ const MainPage = ({ token, onLogout, onSwitchToMaster }) => {
 
       {/* --- WRAPPER CONTENUTO PRINCIPALE --- */}
       <div className="flex-1 flex flex-col min-w-0 relative">
-          <AndroidAppUpdateBanner />
-          
           {/* --- HEADER --- */}
           <header className="kor-app-header relative flex justify-between items-center p-3 shadow-md shrink-0 border-b border-gray-700 z-10 backdrop-blur-sm bg-gray-800/95">
               <div className="flex items-center gap-3 z-20">
@@ -1747,6 +1745,7 @@ const MainPage = ({ token, onLogout, onSwitchToMaster }) => {
                   </button>
               </div>
           </header>
+          <AndroidAppUpdateBanner />
 
           {/* --- DRAWER MENU MOBILE (OVERLAY A DESTRA) --- */}
           {/* Renderizzato condizionalmente o via CSS. Qui condizionale per semplicità React */}

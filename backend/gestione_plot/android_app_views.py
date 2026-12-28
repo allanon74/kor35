@@ -4,6 +4,9 @@ Pubblicazione APK shell Android: manifest, download autorizzato, upload staff.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
+from django.core import signing
 from django.http import FileResponse, Http404
 from django.utils import timezone
 from rest_framework import permissions, status
@@ -21,6 +24,8 @@ from personaggi.models import (
 from .models import ConfigurazioneSito
 
 MAX_APK_BYTES = 80 * 1024 * 1024
+DOWNLOAD_TICKET_SALT = "kor35.android-apk-download"
+DOWNLOAD_TICKET_MAX_AGE = 300
 DOWNLOAD_MODES = {
     ConfigurazioneSito.ANDROID_APK_DOWNLOAD_OFF,
     ConfigurazioneSito.ANDROID_APK_DOWNLOAD_STAFF,
@@ -91,6 +96,7 @@ def build_android_apk_manifest(request) -> dict:
             else None
         ),
         "download_url": "/api/plot/api/android-app/download/" if can_download else "",
+        "ticket_url": "/api/plot/api/android-app/ticket/" if can_download else "",
         "page_url": "/android",
         "platform": "android",
     }
@@ -106,6 +112,38 @@ class AndroidAppManifestView(APIView):
         return Response(build_android_apk_manifest(request))
 
 
+def _ticket_allows_download(request, config: ConfigurazioneSito) -> bool:
+    raw = str(request.GET.get("ticket") or "").strip()
+    if not raw:
+        return False
+    try:
+        signing.TimestampSigner(salt=DOWNLOAD_TICKET_SALT).unsign(
+            raw, max_age=DOWNLOAD_TICKET_MAX_AGE
+        )
+    except signing.BadSignature:
+        return False
+    mode = config.android_apk_download or ConfigurazioneSito.ANDROID_APK_DOWNLOAD_OFF
+    return mode != ConfigurazioneSito.ANDROID_APK_DOWNLOAD_OFF and _apk_file_ready(config)
+
+
+class AndroidAppDownloadTicketView(APIView):
+    """Emette un ticket breve: la WebView Android non invia il token sulle navigazioni."""
+
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        config = ConfigurazioneSito.get_config()
+        if not user_can_download_android_apk(request.user, config):
+            raise Http404("APK Android non disponibile.")
+        ticket = signing.TimestampSigner(salt=DOWNLOAD_TICKET_SALT).sign("ok")
+        return Response(
+            {
+                "download_url": f"/api/plot/api/android-app/download/?ticket={quote(ticket, safe='')}",
+                "expires_in": DOWNLOAD_TICKET_MAX_AGE,
+            }
+        )
+
+
 class AndroidAppDownloadView(APIView):
     """Scarica l'APK solo se la policy di pubblicazione lo consente."""
 
@@ -113,7 +151,10 @@ class AndroidAppDownloadView(APIView):
 
     def get(self, request):
         config = ConfigurazioneSito.get_config()
-        if not user_can_download_android_apk(request.user, config):
+        allowed = user_can_download_android_apk(request.user, config) or _ticket_allows_download(
+            request, config
+        )
+        if not allowed:
             raise Http404("APK Android non disponibile.")
         apk = config.android_apk_file
         filename = "kor35-android.apk"

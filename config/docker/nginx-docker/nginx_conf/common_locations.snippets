@@ -90,6 +90,10 @@
         alias /app/static/;
     }
 
+    location /media/android-apps/ {
+        return 404;
+    }
+
     location /media/ {
         alias /app/media/;
     }
