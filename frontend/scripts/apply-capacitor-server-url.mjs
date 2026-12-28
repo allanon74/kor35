@@ -39,6 +39,14 @@ if (!url) {
       '10.42.0.1',
       '192.168.1.200',
       '192.168.1.50',
+      'mirror.kor35.it',
+      '*.paypal.com',
+      'paypal.com',
+      'www.paypal.com',
+      'www.sandbox.paypal.com',
+      'paypal.me',
+      'www.paypal.me',
+      '*.paypalobjects.com',
     ],
   };
   console.log('server.url =', url);
