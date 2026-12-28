@@ -137,6 +137,13 @@ ensure_sdk() {
   fi
 }
 
+if [[ ! -f "${ANDROID_DIR}/app/google-services.json" && "${ANDROID_APK_ALLOW_NO_FCM:-0}" != "1" ]]; then
+  echo "ERRORE: manca frontend/android/app/google-services.json" >&2
+  echo "Scaricalo da Firebase Console (app Android nativeapp.kor35.it) e ripetere il build." >&2
+  echo "Senza questo file la shell si chiude alla registrazione push." >&2
+  exit 1
+fi
+
 ensure_sdk
 
 # local.properties: unica fonte per Gradle sull'SDK

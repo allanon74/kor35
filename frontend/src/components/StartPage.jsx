@@ -9,6 +9,7 @@ import {
   getTipologiePersonaggio,
   getPersonaggiEditList,
   getGestionePersonaggio,
+  getAndroidAppManifest,
   updatePersonaggio,
   deletePersonaggio,
   fetchAuthenticated,
@@ -48,6 +49,7 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
   } = useCharacter();
 
   const [characters, setCharacters] = useState([]);
+  const [androidDownloadAvailable, setAndroidDownloadAvailable] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [ere, setEre] = useState([]);
   const [tipologie, setTipologie] = useState([]);
@@ -127,6 +129,20 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
     wizardStato.aperta_giocatori,
     canUseWizardTest,
   ]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getAndroidAppManifest()
+      .then((data) => {
+        if (!cancelled) setAndroidDownloadAvailable(!!data?.available);
+      })
+      .catch(() => {
+        if (!cancelled) setAndroidDownloadAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -576,6 +592,7 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
             <BookOpen size={20} className="text-blue-300 mb-2" />
             <div className="font-bold">Wiki</div>
           </button>
+          {androidDownloadAvailable ? (
           <button
             onClick={() => navigate('/android')}
             className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-left hover:bg-gray-750"
@@ -584,6 +601,7 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
             <div className="font-bold">App Android</div>
             <div className="text-xs text-gray-400 mt-1">Download APK e istruzioni</div>
           </button>
+          ) : null}
           <button
             onClick={() => navigate('/app/social')}
             className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-left hover:bg-gray-750"

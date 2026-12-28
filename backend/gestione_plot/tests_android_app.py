@@ -72,6 +72,10 @@ class AndroidAppPublishTests(APITestCase):
         download = self.client.get("/api/plot/api/android-app/download/")
         self.assertEqual(download.status_code, 200)
         self.assertIn("kor35-android.apk", download["Content-Disposition"])
+        ticket = self.client.get("/api/plot/api/android-app/ticket/")
+        self.assertEqual(ticket.status_code, 200)
+        ticket_download = self.client.get(ticket.data["download_url"])
+        self.assertEqual(ticket_download.status_code, 200)
 
     def test_download_solo_staff(self):
         self._upload()
@@ -93,6 +97,14 @@ class AndroidAppPublishTests(APITestCase):
         staff = self.client.get("/api/plot/api/android-app/")
         self.assertTrue(staff.data["available"])
         self.assertEqual(self.client.get("/api/plot/api/android-app/download/").status_code, 200)
+        self.client.credentials()
+        ticket = self.client.get("/api/plot/api/android-app/ticket/")
+        self.assertEqual(ticket.status_code, 404)
+        self._auth(self.staffer_token)
+        ticket = self.client.get("/api/plot/api/android-app/ticket/")
+        self.assertEqual(ticket.status_code, 200)
+        self.client.credentials()
+        self.assertEqual(self.client.get(ticket.data["download_url"]).status_code, 200)
 
     def test_download_spento(self):
         self._upload()

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, Link, useLocation } from 'react-router-dom';
 import { useCharacter } from '../components/CharacterContext';
-import { getWikiMenu, getConfigurazioneSito } from '../api';
+import { getWikiMenu, getConfigurazioneSito, getAndroidAppManifest } from '../api';
 import WikiPageEditorModal from '../components/wiki/WikiPageEditorModal';
 import { 
     Menu, X, Search, 
@@ -18,6 +18,7 @@ export default function PublicLayout({ token }) {
   const [isEditorOpen, setEditorOpen] = useState(false);
   const [newParentId, setNewParentId] = useState(null);
   const [siteConfig, setSiteConfig] = useState(null);
+  const [androidDownloadAvailable, setAndroidDownloadAvailable] = useState(false);
   const [menuFromCache, setMenuFromCache] = useState(false);
   const [menuCachedAt, setMenuCachedAt] = useState(null);
   
@@ -124,6 +125,20 @@ export default function PublicLayout({ token }) {
     };
     fetchMenu();
   }, [token]); // Ricarica se cambia il token (login/logout)
+
+  useEffect(() => {
+    let cancelled = false;
+    getAndroidAppManifest()
+      .then((data) => {
+        if (!cancelled) setAndroidDownloadAvailable(!!data?.available);
+      })
+      .catch(() => {
+        if (!cancelled) setAndroidDownloadAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     let cancelled = false;
@@ -376,9 +391,11 @@ export default function PublicLayout({ token }) {
                   <span className="hidden sm:inline">Entra nel gioco</span>
                   <span className="sm:hidden">App</span>
                 </Link>
+                {androidDownloadAvailable ? (
                 <Link to="/android" className="bg-emerald-800 text-white px-3 py-1.5 rounded font-bold hover:bg-emerald-700 transition text-sm">
                   Android
                 </Link>
+                ) : null}
                 <Link to="/app/social" className="bg-red-800 text-white px-3 py-1.5 rounded font-bold hover:bg-red-700 transition text-sm flex items-center gap-2 shadow-sm">
                   <span className="hidden sm:inline">InstaFame</span>
                   <span className="sm:hidden">Social</span>
@@ -391,9 +408,11 @@ export default function PublicLayout({ token }) {
                     Accedi
                  </Link>
                )}
+               {androidDownloadAvailable ? (
                <Link to="/android" className="bg-emerald-800 text-white px-3 py-1.5 rounded font-bold hover:bg-emerald-700 transition text-sm">
                  Android
                </Link>
+               ) : null}
                <Link to="/app/social" className="bg-red-800 text-white px-3 py-1.5 rounded font-bold hover:bg-red-700 transition text-sm">
                  InstaFame
                </Link>

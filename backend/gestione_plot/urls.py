@@ -43,6 +43,7 @@ from .views import(
     StaffWikiStaffOpsView,
 )
 from .android_app_views import (
+    AndroidAppDownloadTicketView,
     AndroidAppDownloadView,
     AndroidAppManifestView,
     StaffAndroidAppView,
@@ -138,6 +139,7 @@ urlpatterns = [
     path('api/admin/maintenance-config/', AdminMaintenanceConfigView.as_view(), name='admin_maintenance_config'),
     path('api/android-app/', AndroidAppManifestView.as_view(), name='android_app_manifest'),
     path('api/android-app/download/', AndroidAppDownloadView.as_view(), name='android_app_download'),
+    path('api/android-app/ticket/', AndroidAppDownloadTicketView.as_view(), name='android_app_ticket'),
     path('api/staff/android-app/', StaffAndroidAppView.as_view(), name='staff_android_app'),
     path('api/staff/dashboard-layout/', StaffDashboardLayoutView.as_view(), name='staff_dashboard_layout'),
     path('api/staff/wiki-staff-ops/sync/', StaffWikiStaffOpsView.as_view(), name='staff_wiki_staff_ops_sync'),
