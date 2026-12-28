@@ -24,8 +24,8 @@ export default function AndroidApkStaffPanel({ onLogout }) {
   const [error, setError] = useState('');
   const [okMsg, setOkMsg] = useState('');
   const [mode, setMode] = useState('off');
-  const [versionName, setVersionName] = useState('1.1.0');
-  const [versionCode, setVersionCode] = useState('2');
+  const [versionName, setVersionName] = useState('1.1.1');
+  const [versionCode, setVersionCode] = useState('3');
   const [file, setFile] = useState(null);
   const [manifest, setManifest] = useState(null);
 
@@ -146,7 +146,7 @@ export default function AndroidApkStaffPanel({ onLogout }) {
           <h3 className="font-bold text-white mb-3">Carica APK</h3>
           <p className={`${staffMutedClass} mb-3`}>
             Compila con <span className="font-mono">make android-apk</span>, poi carica
-            il file APK indicando versione nome e codice (oggi 1.1.0 / 2).
+            il file APK indicando versione nome e codice (oggi 1.1.1 / 3).
           </p>
           <label className="block text-sm text-gray-300 mb-1">versionName</label>
           <input
