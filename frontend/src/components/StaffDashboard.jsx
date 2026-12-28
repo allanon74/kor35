@@ -25,6 +25,7 @@ const PlotTab = lazy(() => import('./PlotTab'));
 const QrDebugTab = lazy(() => import('./QrDebugTab'));
 const TabellaManager = lazy(() => import('./editors/TabellaManager'));
 const MaintenanceModePanel = lazy(() => import('./MaintenanceModePanel'));
+const AndroidApkStaffPanel = lazy(() => import('./AndroidApkStaffPanel'));
 const AdminMessageTab = lazy(() => import('./AdminMessageTab'));
 const CerimonialeManager = lazy(() => import('./editors/CerimonialeManager'));
 const InfusioneManager = lazy(() => import('./editors/InfusioneManager'));
@@ -119,6 +120,7 @@ const STAFF_COMPONENT_MAP = {
     'arcana-profiles': ArcanaProfilesTab,
     campagne: CampaignManager,
     maintenance: MaintenanceModePanel,
+    'android-apk': AndroidApkStaffPanel,
     messaggi: AdminMessageTab,
     'pool-pg': PoolPersonaggiManager,
     chiamate: ChiamateVocaliStaffTab,

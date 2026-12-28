@@ -39,6 +39,7 @@ import {
   LayoutTemplate,
   Hash,
   Newspaper,
+  Smartphone,
 } from 'lucide-react';
 
 /** Icone consentite per i gruppi del menu (allineate al backend). */
@@ -142,6 +143,7 @@ export const STAFF_TOOLS_REGISTRY = {
   'arcana-profiles': { id: 'arcana-profiles', label: 'Profili Arcana SSO', icon: Shield, color: 'bg-indigo-800', componentKey: 'arcana-profiles' },
   campagne: { id: 'campagne', label: 'Campagne', icon: Globe2, color: 'bg-emerald-800', componentKey: 'campagne' },
   maintenance: { id: 'maintenance', label: 'Maintenance mode', icon: Shield, color: 'bg-amber-700', componentKey: 'maintenance' },
+  'android-apk': { id: 'android-apk', label: 'APK Android', icon: Smartphone, color: 'bg-green-800', componentKey: 'android-apk' },
   messaggi: { id: 'messaggi', label: 'Messaggi staff', icon: MessageSquare, color: 'bg-emerald-600', componentKey: 'messaggi' },
   'pool-pg': { id: 'pool-pg', label: 'Pool e sorteggi', icon: Dices, color: 'bg-emerald-800', componentKey: 'pool-pg' },
   chiamate: { id: 'chiamate', label: 'Centralino vocale', icon: Phone, color: 'bg-emerald-700', componentKey: 'chiamate' },
@@ -210,13 +212,13 @@ export const DEFAULT_STAFF_DASHBOARD_LAYOUT = {
       palette: 'slate',
       order: 4,
       collapsed_default: true,
-      tool_ids: ['campagne', 'arcana-profiles', 'maintenance'],
+      tool_ids: ['campagne', 'arcana-profiles', 'maintenance', 'android-apk'],
     },
   ],
   pinned_tool_ids: ['plot', 'messaggi'],
 };
 
-const GLOBAL_ONLY_TOOLS = new Set(['arcana-profiles', 'campagne', 'maintenance']);
+const GLOBAL_ONLY_TOOLS = new Set(['arcana-profiles', 'campagne', 'maintenance', 'android-apk']);
 const STAFFER_TOOLS = new Set(['messaggi', 'chiamate', 'plot', 'tasks', 'contratti', 'sondaggi', 'app-links', 'calendario-compiti', 'rubriche', 'instafame-post', 'pool-pg']);
 const MASTER_EXCLUDED = new Set(['campagne', 'arcana-profiles', 'maintenance']);
 const HEAD_EXCLUDED = new Set(['arcana-profiles', 'maintenance']);

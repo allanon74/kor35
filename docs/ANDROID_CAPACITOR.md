@@ -138,6 +138,17 @@ adb install -r C:\dev\kor35-apk\kor35-debug.apk
 
 Oppure copia l'APK sul telefono e aprilo.
 
+### Pubblicazione dalla wiki
+
+Dopo il deploy frontend/backend:
+
+1. Dashboard staff → **APK Android**: carica il file, imposta `versionName` / `versionCode`.
+2. Scegli visibilità: **No**, **Solo staff**, **Tutti**.
+3. Pagina pubblica: `/android` (link **Android** nell'header wiki). Istruzioni solo Android.
+4. Nella shell nativa, se `versionCode` pubblicato è maggiore di quello installato compare il banner **Aggiorna**.
+
+Il file sta in `MEDIA` (`android-apps/`): in edge va sincronizzato con `make sync-media`.
+
 Questo evita il problema tipico del flusso con Studio: **due copie** su disco
 Windows (`C:\dev\kor35-app` e `C:\dev\kor35-app\android`) e Studio ancorato a
 quella sbagliata. Indizio nei log di Studio: il path in

@@ -14,6 +14,7 @@ const LoginPage = lazy(() => import('./components/LoginPage'));
 const WikiPage = lazy(() => import('./pages/WikiPage'));
 const SocialPublicPostPage = lazy(() => import('./pages/SocialPublicPostPage'));
 const EventoLogisticaPage = lazy(() => import('./pages/EventoLogisticaPage'));
+const AndroidAppDownloadPage = lazy(() => import('./pages/AndroidAppDownloadPage'));
 const SocialPage = lazy(() => import('./pages/SocialPage'));
 const MaintenanceConsolePage = lazy(() => import('./pages/MaintenanceConsolePage'));
 
@@ -170,6 +171,7 @@ export default function App() {
               <Route index element={<WikiPage slug="home" />} />
               <Route path="regolamento/:slug" element={<WikiPage />} />
               <Route path="eventi/:id" element={<EventoLogisticaPage />} />
+              <Route path="android" element={<AndroidAppDownloadPage />} />
               <Route path="social/post/:slug" element={<SocialPublicPostPage />} />
               <Route 
                 path="login" 

@@ -441,7 +441,7 @@ class ConfigurazioneSitoAdmin(admin.ModelAdmin):
         'maintenance_mode',
         'ultima_modifica',
     )
-    readonly_fields = ('ultima_modifica',)
+    readonly_fields = ('ultima_modifica', 'android_apk_updated_at')
     
     fieldsets = (
         ('Informazioni Associazione', {
@@ -456,6 +456,15 @@ class ConfigurazioneSitoAdmin(admin.ModelAdmin):
         ('Maintenance Mode', {
             'fields': ('maintenance_mode', 'maintenance_public_message', 'maintenance_admin_note'),
             'description': 'Controllo globale accessi durante manutenzione.',
+        }),
+        ('APK Android', {
+            'fields': (
+                'android_apk_download',
+                'android_apk_version_name',
+                'android_apk_version_code',
+                'android_apk_file',
+                'android_apk_updated_at',
+            ),
         }),
         ('Metadata', {
             'fields': ('ultima_modifica',),

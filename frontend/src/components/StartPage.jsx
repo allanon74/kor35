@@ -22,6 +22,7 @@ import RichTextEditor from './RichTextEditor';
 import EventSubscriptionStartPanel from './EventSubscriptionStartPanel';
 import PastiInGameStartPanel from './PastiInGameStartPanel';
 import StaffCompitiWidget from './StaffCompitiWidget';
+import AndroidAppUpdateBanner from './AndroidAppUpdateBanner';
 import { campagnaRuoloLabel } from '../lib/campagnaRuoli';
 import CreazioneGuidataModal from './CreazioneGuidataModal';
 import ProfileImageField from './ProfileImageField';
@@ -510,6 +511,7 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
 
   return (
     <div className="kor-safe-shell h-dvh max-h-dvh flex flex-col overflow-hidden bg-gray-900 text-white">
+      <AndroidAppUpdateBanner />
       <div className="flex-1 min-h-0 overflow-y-auto p-4 md:p-6">
       <div className="max-w-6xl mx-auto space-y-5 pb-8">
         <div className="rounded-xl border border-gray-700 bg-gray-800 p-4 md:p-5">
@@ -573,6 +575,14 @@ export default function StartPage({ onLogout, onSwitchToMaster }) {
           >
             <BookOpen size={20} className="text-blue-300 mb-2" />
             <div className="font-bold">Wiki</div>
+          </button>
+          <button
+            onClick={() => navigate('/android')}
+            className="rounded-xl border border-gray-700 bg-gray-800 p-4 text-left hover:bg-gray-750"
+          >
+            <BookOpen size={20} className="text-green-300 mb-2" />
+            <div className="font-bold">App Android</div>
+            <div className="text-xs text-gray-400 mt-1">Download APK e istruzioni</div>
           </button>
           <button
             onClick={() => navigate('/app/social')}

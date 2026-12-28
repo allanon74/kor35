@@ -37,6 +37,7 @@ import { emitToast, onToast } from '../utils/toastBus';
 
 // --- [MODIFICA] Import Modale Wiki Help ---
 import WikiHelpModal from './WikiHelpModal.jsx';
+import AndroidAppUpdateBanner from './AndroidAppUpdateBanner';
 
 // VERSIONE APP
 const APP_VERSION = packageInfo.version;
@@ -1643,6 +1644,7 @@ const MainPage = ({ token, onLogout, onSwitchToMaster }) => {
 
       {/* --- WRAPPER CONTENUTO PRINCIPALE --- */}
       <div className="flex-1 flex flex-col min-w-0 relative">
+          <AndroidAppUpdateBanner />
           
           {/* --- HEADER --- */}
           <header className="kor-app-header relative flex justify-between items-center p-3 shadow-md shrink-0 border-b border-gray-700 z-10 backdrop-blur-sm bg-gray-800/95">

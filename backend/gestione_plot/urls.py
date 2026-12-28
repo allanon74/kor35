@@ -41,6 +41,13 @@ from .views import(
     AdminMaintenanceConfigView,
     StaffDashboardLayoutView,
     StaffWikiStaffOpsView,
+)
+from .android_app_views import (
+    AndroidAppDownloadView,
+    AndroidAppManifestView,
+    StaffAndroidAppView,
+)
+from .views import (
     download_wiki_manual_pdf, generate_wiki_manual_snapshot, download_latest_wiki_manual_pdf,
     download_latest_manuale_pdf, list_public_wiki_manuali,
                    )
@@ -129,6 +136,9 @@ router.register(r'public/wiki-glossario', PublicWikiGlossarioViewSet, basename='
 
 urlpatterns = [
     path('api/admin/maintenance-config/', AdminMaintenanceConfigView.as_view(), name='admin_maintenance_config'),
+    path('api/android-app/', AndroidAppManifestView.as_view(), name='android_app_manifest'),
+    path('api/android-app/download/', AndroidAppDownloadView.as_view(), name='android_app_download'),
+    path('api/staff/android-app/', StaffAndroidAppView.as_view(), name='staff_android_app'),
     path('api/staff/dashboard-layout/', StaffDashboardLayoutView.as_view(), name='staff_dashboard_layout'),
     path('api/staff/wiki-staff-ops/sync/', StaffWikiStaffOpsView.as_view(), name='staff_wiki_staff_ops_sync'),
     path('iscrizioni-evento/eligibility/', iscrizioni_evento_eligibility),
