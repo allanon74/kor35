@@ -376,6 +376,9 @@ export default function PublicLayout({ token }) {
                   <span className="hidden sm:inline">Entra nel gioco</span>
                   <span className="sm:hidden">App</span>
                 </Link>
+                <Link to="/android" className="bg-emerald-800 text-white px-3 py-1.5 rounded font-bold hover:bg-emerald-700 transition text-sm">
+                  Android
+                </Link>
                 <Link to="/app/social" className="bg-red-800 text-white px-3 py-1.5 rounded font-bold hover:bg-red-700 transition text-sm flex items-center gap-2 shadow-sm">
                   <span className="hidden sm:inline">InstaFame</span>
                   <span className="sm:hidden">Social</span>
@@ -388,6 +391,9 @@ export default function PublicLayout({ token }) {
                     Accedi
                  </Link>
                )}
+               <Link to="/android" className="bg-emerald-800 text-white px-3 py-1.5 rounded font-bold hover:bg-emerald-700 transition text-sm">
+                 Android
+               </Link>
                <Link to="/app/social" className="bg-red-800 text-white px-3 py-1.5 rounded font-bold hover:bg-red-700 transition text-sm">
                  InstaFame
                </Link>

@@ -1444,6 +1444,44 @@ class ConfigurazioneSito(SyncableModel, models.Model):
         help_text="Ordine e raggruppamento voci menu Dashboard Staff (globale, sincronizzato).",
     )
 
+    ANDROID_APK_DOWNLOAD_OFF = "off"
+    ANDROID_APK_DOWNLOAD_STAFF = "staff"
+    ANDROID_APK_DOWNLOAD_ALL = "all"
+    ANDROID_APK_DOWNLOAD_CHOICES = (
+        (ANDROID_APK_DOWNLOAD_OFF, "Non pubblicare"),
+        (ANDROID_APK_DOWNLOAD_STAFF, "Solo staff"),
+        (ANDROID_APK_DOWNLOAD_ALL, "Tutti"),
+    )
+    android_apk_download = models.CharField(
+        max_length=8,
+        choices=ANDROID_APK_DOWNLOAD_CHOICES,
+        default=ANDROID_APK_DOWNLOAD_OFF,
+        verbose_name="Download APK Android",
+        help_text="Chi può scaricare la shell Android dalla pagina wiki /android.",
+    )
+    android_apk_version_name = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        verbose_name="Versione APK Android (nome)",
+    )
+    android_apk_version_code = models.PositiveIntegerField(
+        default=0,
+        verbose_name="Versione APK Android (codice)",
+        help_text="Confrontato con versionCode dell'app installata.",
+    )
+    android_apk_file = models.FileField(
+        upload_to="android-apps/",
+        blank=True,
+        null=True,
+        verbose_name="File APK Android",
+    )
+    android_apk_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name="Ultimo caricamento APK Android",
+    )
+
     # Metadata
     ultima_modifica = models.DateTimeField(auto_now=True)
     

@@ -4033,6 +4033,62 @@ export const getAdminMaintenanceConfig = (onLogout) => {
   return fetchAuthenticated('/api/plot/api/admin/maintenance-config/', { method: 'GET' }, onLogout);
 };
 
+const androidAppAuthHeaders = () => {
+  const token = localStorage.getItem('kor35_token');
+  return token ? { Authorization: `Token ${token}` } : {};
+};
+
+export const getAndroidAppManifest = async () => {
+  const response = await fetch('/api/plot/api/android-app/', {
+    method: 'GET',
+    headers: androidAppAuthHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error(`Manifest APK non disponibile (${response.status}).`);
+  }
+  return response.json();
+};
+
+export const downloadAndroidApk = async () => {
+  const response = await fetch('/api/plot/api/android-app/download/', {
+    method: 'GET',
+    headers: androidAppAuthHeaders(),
+  });
+  if (!response.ok) {
+    throw new Error('Download APK non autorizzato o non disponibile.');
+  }
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'kor35-android.apk';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+};
+
+export const getStaffAndroidApp = (onLogout) =>
+  fetchAuthenticated('/api/plot/api/staff/android-app/', { method: 'GET' }, onLogout);
+
+export const updateStaffAndroidApp = (data, onLogout) =>
+  fetchAuthenticated('/api/plot/api/staff/android-app/', {
+    method: 'PATCH',
+    body: JSON.stringify(data),
+  }, onLogout);
+
+export const uploadStaffAndroidApk = ({ file, versionName, versionCode, downloadMode }, onLogout) => {
+  const body = new FormData();
+  body.append('apk', file);
+  body.append('version_name', versionName);
+  body.append('version_code', String(versionCode));
+  if (downloadMode) body.append('download_mode', downloadMode);
+  return fetchAuthenticated('/api/plot/api/staff/android-app/', {
+    method: 'POST',
+    body,
+  }, onLogout);
+};
+
 export const updateAdminMaintenanceConfig = (data, onLogout) => {
   return fetchAuthenticated('/api/plot/api/admin/maintenance-config/', {
     method: 'PATCH',
