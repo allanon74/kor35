@@ -91,6 +91,8 @@ export const staffUpdateEnigma = (id, data, onLogout) =>
   fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/`, { method: 'PUT', body: JSON.stringify(data) }, onLogout);
 export const staffDeleteEnigma = (id, onLogout) =>
   fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/`, { method: 'DELETE' }, onLogout);
+export const staffResetEnigma = (id, onLogout) =>
+  fetchAuthenticated(`/api/personaggi/api/staff/enigmi/${id}/reset/`, { method: 'POST', body: JSON.stringify({}) }, onLogout);
 export const staffCercaQrEnigma = (q, tipo, onLogout) => {
   const params = new URLSearchParams();
   if (q) params.set('q', q);
