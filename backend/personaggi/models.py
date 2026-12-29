@@ -11454,6 +11454,8 @@ from personaggi.sondaggi_models import (  # noqa: E402, F401
 )
 from personaggi.enigma_models import (  # noqa: E402, F401
     Enigma,
+    EnigmaDomanda,
+    EnigmaErogazione,
     EnigmaOpzione,
     EnigmaPezzo,
     EnigmaPremio,

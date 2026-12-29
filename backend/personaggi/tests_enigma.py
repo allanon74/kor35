@@ -98,6 +98,7 @@ class EnigmaApiTests(TestCase):
             ordine_rilevante=True,
             modalita_soluzione=Enigma.SOLUZIONE_ESATTA,
             extra=Enigma.EXTRA_FALLISCE,
+            riordino_su_dispositivo=True,
             testo_successo="Sigilli aperti.",
             testo_fallimento="Ordine sbagliato.",
         )
@@ -241,3 +242,145 @@ class EnigmaApiTests(TestCase):
         )
         self.assertEqual(r.status_code, 400)
         self.assertIn("tre", r.data["error"])
+
+    def test_premio_solo_primo_ma_task_anche_al_secondo(self):
+        evento = Evento.objects.create(
+            titolo="Evento limite",
+            data_inizio=timezone.now(),
+            data_fine=timezone.now() + timedelta(days=1),
+            started_at=timezone.now(),
+        )
+        altro_user = User.objects.create_user(username="secondo", password="pass")
+        altro = Personaggio.objects.create(nome="PG Secondo", proprietario=altro_user)
+        evento.partecipanti.add(self.pg, altro)
+        missione = Missione.objects.create(titolo="Task condivisa", reward_crediti=0, reward_prestigio=0)
+        MissioneEvento.objects.create(missione=missione, evento=evento)
+        enigma = Enigma.objects.create(
+            nome="Uno solo",
+            testo="",
+            tipo=Enigma.TIPO_DOMANDA,
+            modalita_risposta=Enigma.RISPOSTA_TESTO,
+            testo_successo="Ok.",
+            missione=missione,
+            premi_massimi=1,
+        )
+        domanda = enigma.domande.create(testo="Parola?", modalita_risposta=Enigma.RISPOSTA_TESTO)
+        domanda.risposte_accettate.create(enigma=enigma, testo="apri")
+        enigma.premi.create(tipo="crediti_deposito", importo=10, ordine=0)
+        qr = QrCode.objects.create(vista=enigma)
+
+        deposito_prima = self.pg.crediti_deposito
+        sid = self._scan(qr).data["dati"]["sessione_id"]
+        primo = self.client.post(f"/api/personaggi/api/enigmi/sessione/{sid}/invia/", {"testo": "apri"}, format="json")
+        self.assertFalse(primo.data["dati"]["esito"]["premio_negato"])
+        self.pg = Personaggio.objects.get(pk=self.pg.pk)
+        self.assertEqual(self.pg.crediti_deposito, deposito_prima + 10)
+
+        client2 = APIClient()
+        client2.force_authenticate(altro_user)
+        deposito_altro = altro.crediti_deposito
+        scan2 = client2.get(f"/api/personaggi/api/qrcode/{qr.id}/", {"personaggio_id": altro.id})
+        sid2 = scan2.data["dati"]["sessione_id"]
+        secondo = client2.post(f"/api/personaggi/api/enigmi/sessione/{sid2}/invia/", {"testo": "apri"}, format="json")
+        self.assertEqual(secondo.data["dati"]["stato"], "risolta")
+        self.assertTrue(secondo.data["dati"]["esito"]["premio_negato"])
+        altro = Personaggio.objects.get(pk=altro.pk)
+        self.assertEqual(altro.crediti_deposito, deposito_altro)
+        self.assertTrue(MissioneRisoluzione.objects.filter(missione=missione, personaggio=altro).exists())
+
+    def test_ordine_sbagliato_senza_riordino_svuota_la_lista(self):
+        pezzi = [QrCode.objects.create() for _ in range(3)]
+        enigma = Enigma.objects.create(
+            nome="Riscansiona",
+            tipo=Enigma.TIPO_SEQUENZA,
+            ordine_rilevante=True,
+            modalita_soluzione=Enigma.SOLUZIONE_ESATTA,
+            extra=Enigma.EXTRA_IGNORA,
+            riordino_su_dispositivo=False,
+        )
+        for i, qr in enumerate(pezzi):
+            enigma.pezzi.create(qr_code=qr, ordine=i)
+        trigger = QrCode.objects.create(vista=enigma)
+        sid = self._scan(trigger).data["dati"]["sessione_id"]
+        self._scan(pezzi[1])
+        self._scan(pezzi[0])
+        self._scan(pezzi[2])
+        male = self.client.post(f"/api/personaggi/api/enigmi/sessione/{sid}/invia/", {}, format="json")
+        self.assertEqual(male.data["dati"]["feedback"], "sbagliato")
+        self.assertEqual(male.data["dati"]["pezzi"], [])
+        negato = self.client.post(
+            f"/api/personaggi/api/enigmi/sessione/{sid}/riordina/",
+            {"ordine": [pezzi[0].id]},
+            format="json",
+        )
+        self.assertIn("scansiona", negato.data["messaggio"].lower())
+
+    def test_piu_domande_tutte_e_una(self):
+        enigma = Enigma.objects.create(
+            nome="Due domande",
+            tipo=Enigma.TIPO_DOMANDA,
+            modalita_domande=Enigma.DOMANDE_TUTTE,
+            testo_successo="Tutte.",
+        )
+        d1 = enigma.domande.create(testo="Uno?", modalita_risposta=Enigma.RISPOSTA_TESTO, ordine=0)
+        d1.risposte_accettate.create(enigma=enigma, testo="alfa")
+        d2 = enigma.domande.create(testo="Due?", modalita_risposta=Enigma.RISPOSTA_TESTO, ordine=1)
+        d2.risposte_accettate.create(enigma=enigma, testo="beta")
+        qr = QrCode.objects.create(vista=enigma)
+        sid = self._scan(qr).data["dati"]["sessione_id"]
+        meta = self.client.post(
+            f"/api/personaggi/api/enigmi/sessione/{sid}/invia/",
+            {"risposte": [
+                {"domanda_id": str(d1.id), "testo": "alfa"},
+                {"domanda_id": str(d2.id), "testo": "no"},
+            ]},
+            format="json",
+        )
+        self.assertEqual(meta.data["dati"]["feedback"], "sbagliato")
+        enigma.modalita_domande = Enigma.DOMANDE_UNA
+        enigma.save(update_fields=["modalita_domande"])
+        una = self.client.post(
+            f"/api/personaggi/api/enigmi/sessione/{sid}/invia/",
+            {"risposte": [
+                {"domanda_id": str(d1.id), "testo": "alfa"},
+                {"domanda_id": str(d2.id), "testo": "no"},
+            ]},
+            format="json",
+        )
+        self.assertEqual(una.data["dati"]["stato"], "risolta")
+
+    def test_premi_cumulativi_e_reset(self):
+        from personaggi.models import AURA, ConsumabilePersonaggio, Punteggio, Tessitura
+
+        aura = Punteggio.objects.create(nome="Aura enigma", sigla="AEN", tipo=AURA)
+        tessitura = Tessitura.objects.create(nome="Palla di fuoco", testo="Fuoco", aura_richiesta=aura)
+        enigma = Enigma.objects.create(
+            nome="Bottino",
+            tipo=Enigma.TIPO_DOMANDA,
+            premi_illimitati=True,
+            testo_successo="Preso.",
+        )
+        domanda = enigma.domande.create(testo="?", modalita_risposta=Enigma.RISPOSTA_TESTO)
+        domanda.risposte_accettate.create(enigma=enigma, testo="si")
+        enigma.premi.create(tipo="crediti_corrente", importo=5, ordine=0)
+        enigma.premi.create(tipo="consumabile", tessitura=tessitura, quantita=2, ordine=1)
+        enigma.premi.create(tipo="punti_caratteristica", quantita=3, ordine=2)
+        qr = QrCode.objects.create(vista=enigma)
+        prima_pc = self.pg.punti_caratteristica
+        prima_corrente = self.pg.crediti_corrente
+        sid = self._scan(qr).data["dati"]["sessione_id"]
+        ok = self.client.post(f"/api/personaggi/api/enigmi/sessione/{sid}/invia/", {"testo": "si"}, format="json")
+        self.assertEqual(ok.data["dati"]["stato"], "risolta")
+        self.pg = Personaggio.objects.get(pk=self.pg.pk)
+        self.assertEqual(self.pg.crediti_corrente, prima_corrente + 5)
+        self.assertEqual(ConsumabilePersonaggio.objects.filter(personaggio=self.pg, nome="Palla di fuoco").count(), 2)
+        self.assertEqual(self.pg.punti_caratteristica, prima_pc + 3)
+
+        staff = User.objects.create_superuser(username="resetenigma", password="pass", email="r@kor.test")
+        client = APIClient()
+        client.force_authenticate(staff)
+        reset = client.post(f"/api/personaggi/api/staff/enigmi/{enigma.pk}/reset/", {}, format="json")
+        self.assertEqual(reset.status_code, 200)
+        self.assertEqual(enigma.erogazioni.count(), 0)
+        di_nuovo = self._scan(qr)
+        self.assertEqual(di_nuovo.data["dati"]["stato"], "aperta")

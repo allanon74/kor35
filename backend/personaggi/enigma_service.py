@@ -6,8 +6,11 @@ lo mettono in ordine. A soluzione giusta gli effetti partono uno alla volta.
 """
 from __future__ import annotations
 
+import random
 import re
 import unicodedata
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from django.db import transaction
@@ -67,12 +70,133 @@ def _etichetta_qr(qr) -> str:
     return nome or str(qr.id)
 
 
+def _assicura_domande_legacy(enigma):
+    """Gli enigmi creati prima delle domande multiple ne ricevono una sola."""
+    from personaggi.enigma_models import Enigma, EnigmaDomanda
+
+    if enigma.tipo != Enigma.TIPO_DOMANDA:
+        return
+    if enigma.domande.exists():
+        return
+    domanda = EnigmaDomanda.objects.create(
+        enigma=enigma,
+        testo=enigma.testo or "",
+        modalita_risposta=enigma.modalita_risposta or Enigma.RISPOSTA_SINGOLA,
+        ordine=0,
+    )
+    enigma.opzioni.filter(domanda__isnull=True).update(domanda=domanda)
+    enigma.risposte_accettate.filter(domanda__isnull=True).update(domanda=domanda)
+
+
+def _assicura_domanda_estratta(sessione):
+    from personaggi.enigma_models import Enigma
+
+    enigma = sessione.enigma
+    _assicura_domande_legacy(enigma)
+    if enigma.tipo != Enigma.TIPO_DOMANDA or enigma.modalita_domande != Enigma.DOMANDE_CASO:
+        return
+    if sessione.domanda_estratta_id and enigma.domande.filter(pk=sessione.domanda_estratta_id).exists():
+        return
+    ids = list(enigma.domande.values_list("id", flat=True))
+    if not ids:
+        return
+    sessione.domanda_estratta_id = random.choice(ids)
+    sessione.save(update_fields=["domanda_estratta", "updated_at"])
+
+
+def _inizio_finestra(enigma):
+    if enigma.rigenerazione == enigma.RIGEN_NESSUNA or not enigma.rigenerazione_ore:
+        return None
+    return timezone.now() - timedelta(hours=int(enigma.rigenerazione_ore))
+
+
+def premio_disponibile(enigma, personaggio) -> bool:
+    """True se questo personaggio può ancora ricevere il premio adesso."""
+    from personaggi.enigma_models import EnigmaErogazione
+
+    qs = EnigmaErogazione.objects.filter(enigma=enigma)
+    inizio = _inizio_finestra(enigma)
+    if enigma.rigenerazione == enigma.RIGEN_PERSONAGGIO:
+        proprie = qs.filter(personaggio=personaggio)
+        if inizio is not None:
+            proprie = proprie.filter(created_at__gte=inizio)
+        if enigma.premi_illimitati:
+            return proprie.count() < 1
+        return proprie.count() < max(1, int(enigma.premi_massimi or 1))
+
+    if inizio is not None:
+        qs = qs.filter(created_at__gte=inizio)
+    if qs.filter(personaggio=personaggio).exists():
+        return False
+    if enigma.premi_illimitati:
+        return True
+    return qs.count() < max(1, int(enigma.premi_massimi or 1))
+
+
+def _puo_ritentare_premio(enigma, personaggio) -> bool:
+    """Riapre la sessione solo se una rigenerazione ha reso di nuovo disponibile il premio."""
+    if enigma.rigenerazione == enigma.RIGEN_NESSUNA:
+        return False
+    return premio_disponibile(enigma, personaggio)
+
+
+def _riapri_sessione(sessione):
+    from personaggi.enigma_models import Enigma
+
+    sessione.inserimenti.all().delete()
+    sessione.stato = sessione.STATO_APERTA
+    sessione.premi_assegnati = False
+    sessione.risolta_at = None
+    sessione.esito = {}
+    sessione.domanda_estratta = None
+    sessione.cattura = sessione.enigma.tipo == Enigma.TIPO_SEQUENZA
+    sessione.save()
+    if sessione.cattura:
+        _spegni_altre_catture(sessione.personaggio, sessione.pk)
+
+
+def _domande_visibili(sessione):
+    from personaggi.enigma_models import Enigma
+
+    enigma = sessione.enigma
+    domande = list(enigma.domande.all())
+    if enigma.tipo != Enigma.TIPO_DOMANDA:
+        return []
+    if not domande:
+        return []
+    if enigma.modalita_domande == Enigma.DOMANDE_CASO:
+        scelta = sessione.domanda_estratta
+        if scelta is not None:
+            return [d for d in domande if d.pk == scelta.pk] or domande[:1]
+        return domande[:1]
+    return domande
+
+
+def _serializza_domanda(domanda) -> dict:
+    from personaggi.enigma_models import Enigma
+
+    opzioni = []
+    if domanda.modalita_risposta != Enigma.RISPOSTA_TESTO:
+        opzioni = [{"id": str(op.id), "testo": op.testo} for op in domanda.opzioni.all()]
+    return {
+        "id": str(domanda.id),
+        "testo": domanda.testo or "",
+        "modalita_risposta": domanda.modalita_risposta,
+        "opzioni": opzioni,
+    }
+
+
 def _payload(sessione, *, messaggio: str = "", feedback: str = "") -> dict:
     from personaggi.enigma_models import Enigma
 
     enigma = sessione.enigma
+    domande = [_serializza_domanda(d) for d in _domande_visibili(sessione)]
     opzioni = []
-    if enigma.tipo == Enigma.TIPO_DOMANDA and enigma.modalita_risposta != Enigma.RISPOSTA_TESTO:
+    modalita = enigma.modalita_risposta or ""
+    if domande:
+        modalita = domande[0]["modalita_risposta"]
+        opzioni = domande[0]["opzioni"]
+    elif enigma.tipo == Enigma.TIPO_DOMANDA and enigma.modalita_risposta != Enigma.RISPOSTA_TESTO:
         opzioni = [
             {"id": str(op.id), "testo": op.testo}
             for op in enigma.opzioni.all()
@@ -95,8 +219,11 @@ def _payload(sessione, *, messaggio: str = "", feedback: str = "") -> dict:
         "testo": enigma.testo or "",
         "stato": sessione.stato,
         "cattura": sessione.cattura,
-        "modalita_risposta": enigma.modalita_risposta or "",
+        "modalita_risposta": modalita,
         "opzioni": opzioni,
+        "domande": domande,
+        "modalita_domande": enigma.modalita_domande or Enigma.DOMANDE_TUTTE,
+        "riordino_su_dispositivo": bool(enigma.riordino_su_dispositivo),
         "ordine_rilevante": bool(enigma.ordine_rilevante),
         "modalita_soluzione": enigma.modalita_soluzione or "",
         "soglia": enigma.soglia_parziale if enigma.modalita_soluzione == Enigma.SOLUZIONE_PARZIALE else None,
@@ -145,10 +272,13 @@ def apri_sessione(personaggio, enigma):
         enigma=enigma,
     )
     if sessione.stato == EnigmaSessione.STATO_RISOLTA:
-        if sessione.cattura:
-            sessione.cattura = False
-            sessione.save(update_fields=["cattura", "updated_at"])
-        return _payload(sessione, messaggio=enigma.testo_successo or "Enigma già risolto.", feedback="risolto")
+        if _puo_ritentare_premio(enigma, personaggio):
+            _riapri_sessione(sessione)
+        else:
+            if sessione.cattura:
+                sessione.cattura = False
+                sessione.save(update_fields=["cattura", "updated_at"])
+            return _payload(sessione, messaggio=enigma.testo_successo or "Enigma già risolto.", feedback="risolto")
 
     if sessione.stato == EnigmaSessione.STATO_ATTIVAZIONE:
         return _payload(sessione, messaggio="Conferma i QR uno alla volta.", feedback="attivazione")
@@ -167,7 +297,8 @@ def apri_sessione(personaggio, enigma):
     if sessione.cattura:
         sessione.cattura = False
         sessione.save(update_fields=["cattura", "updated_at"])
-    return _payload(sessione, messaggio=enigma.nome or "Enigma")
+    _assicura_domanda_estratta(sessione)
+    return _payload(sessione, messaggio="")
 
 
 def _sessione_bloccante(personaggio):
@@ -245,24 +376,54 @@ def _personaggio_della_sessione(request, sessione):
     return True
 
 
-def _valuta_domanda(enigma, body: dict) -> bool:
+def _valuta_una_domanda(domanda, body: dict) -> bool:
     from personaggi.enigma_models import Enigma
 
-    if enigma.modalita_risposta == Enigma.RISPOSTA_TESTO:
+    if domanda.modalita_risposta == Enigma.RISPOSTA_TESTO:
         dato = normalizza_risposta(body.get("testo"))
         if not dato:
             return False
-        accettate = [normalizza_risposta(r.testo) for r in enigma.risposte_accettate.all()]
+        accettate = [normalizza_risposta(r.testo) for r in domanda.risposte_accettate.all()]
         return dato in {a for a in accettate if a}
 
-    if enigma.modalita_risposta == Enigma.RISPOSTA_SINGOLA:
+    if domanda.modalita_risposta == Enigma.RISPOSTA_SINGOLA:
         scelta = str(body.get("opzione_id") or "")
-        corretta = enigma.opzioni.filter(corretta=True).first()
+        corretta = domanda.opzioni.filter(corretta=True).first()
         return bool(corretta) and str(corretta.id) == scelta
 
     scelte = {str(x) for x in (body.get("opzione_ids") or [])}
-    corrette = {str(op.id) for op in enigma.opzioni.all() if op.corretta}
+    corrette = {str(op.id) for op in domanda.opzioni.all() if op.corretta}
     return scelte == corrette
+
+
+def _valuta_domanda(enigma, body: dict, sessione=None) -> bool:
+    from personaggi.enigma_models import Enigma
+
+    _assicura_domande_legacy(enigma)
+    domande = list(enigma.domande.all())
+    if not domande:
+        return False
+    if sessione is not None and enigma.modalita_domande == Enigma.DOMANDE_CASO:
+        _assicura_domanda_estratta(sessione)
+        domande = _domande_visibili(sessione)
+
+    inviate = body.get("risposte")
+    per_id = {}
+    if isinstance(inviate, list):
+        for riga in inviate:
+            if isinstance(riga, dict) and riga.get("domanda_id"):
+                per_id[str(riga.get("domanda_id"))] = riga
+    elif len(domande) == 1:
+        per_id[str(domande[0].id)] = body or {}
+
+    esiti = []
+    for domanda in domande:
+        esiti.append(_valuta_una_domanda(domanda, per_id.get(str(domanda.id)) or {}))
+    if not esiti:
+        return False
+    if enigma.modalita_domande == Enigma.DOMANDE_UNA:
+        return any(esiti)
+    return all(esiti)
 
 
 def _valuta_sequenza(enigma, ids_in_ordine: list[str]) -> bool:
@@ -289,16 +450,61 @@ def _valuta_sequenza(enigma, ids_in_ordine: list[str]) -> bool:
 
 
 def _assegna_premi(personaggio, enigma) -> list[dict]:
+    from datetime import date
+
+    from personaggi.economia_crediti import CONTO_CORRENTE, CONTO_DEPOSITO
     from personaggi.enigma_models import EnigmaPremio
+    from personaggi.models import ConsumabilePersonaggio
     from personaggi.services import GestioneCraftingService
+    from personaggi.staff_consumabili import GIORNI_SCADENZA_DEFAULT
 
     esiti = []
     for premio in enigma.premi.all():
+        copie = max(1, int(premio.quantita or 1))
         if premio.tipo == EnigmaPremio.TIPO_OGGETTO and premio.oggetto_base_id:
-            oggetto = GestioneCraftingService.crea_istanza_da_oggetto_base(
-                premio.oggetto_base, personaggio, costo_acquisto=0
+            nome = premio.oggetto_base.nome
+            for _ in range(copie):
+                oggetto = GestioneCraftingService.crea_istanza_da_oggetto_base(
+                    premio.oggetto_base, personaggio, costo_acquisto=0
+                )
+                nome = oggetto.nome
+            etichetta = nome if copie == 1 else f"{copie} × {nome}"
+            esiti.append({"kind": "oggetto", "nome": etichetta, "gia_posseduta": False})
+            continue
+        if premio.tipo == EnigmaPremio.TIPO_CONSUMABILE and premio.tessitura_id:
+            tessitura = premio.tessitura
+            scadenza = date.today() + timedelta(days=GIORNI_SCADENZA_DEFAULT)
+            for _ in range(copie):
+                ConsumabilePersonaggio.objects.create(
+                    personaggio=personaggio,
+                    tessitura=tessitura,
+                    nome=tessitura.nome,
+                    descrizione=tessitura.testo or "",
+                    formula=tessitura.formula or "",
+                    utilizzi_rimanenti=1,
+                    data_scadenza=scadenza,
+                )
+            etichetta = tessitura.nome if copie == 1 else f"{copie} × {tessitura.nome}"
+            personaggio.aggiungi_log(f"Enigma «{enigma.nome}»: ha ricevuto il consumabile {etichetta}.")
+            esiti.append({"kind": "consumabile", "nome": etichetta, "gia_posseduta": False})
+            continue
+        if premio.tipo in (EnigmaPremio.TIPO_CREDITI_DEPOSITO, EnigmaPremio.TIPO_CREDITI_CORRENTE):
+            importo = premio.importo or Decimal("0")
+            if importo <= 0:
+                continue
+            conto = CONTO_DEPOSITO if premio.tipo == EnigmaPremio.TIPO_CREDITI_DEPOSITO else CONTO_CORRENTE
+            dove = "deposito" if conto == CONTO_DEPOSITO else "corrente"
+            personaggio.modifica_crediti(
+                importo,
+                f"Enigma «{enigma.nome}»: {importo} crediti sul conto {dove}",
+                conto=conto,
             )
-            esiti.append({"kind": "oggetto", "nome": oggetto.nome, "gia_posseduta": False})
+            esiti.append({"kind": premio.tipo, "nome": f"{importo} crediti ({dove})", "gia_posseduta": False})
+            continue
+        if premio.tipo == EnigmaPremio.TIPO_PUNTI:
+            punti = max(1, int(premio.quantita or 1))
+            personaggio.modifica_pc(punti, f"Enigma «{enigma.nome}»: {punti} punti caratteristica")
+            esiti.append({"kind": "punti_caratteristica", "nome": f"{punti} punti caratteristica", "gia_posseduta": False})
             continue
         tecnica = None
         m2m = None
@@ -367,22 +573,32 @@ def invia_soluzione(sessione, body: dict) -> dict:
         return _payload(sessione, messaggio="Conferma i QR uno alla volta.", feedback="attivazione")
 
     if enigma.tipo == Enigma.TIPO_DOMANDA:
-        corretto = _valuta_domanda(enigma, body or {})
+        corretto = _valuta_domanda(enigma, body or {}, sessione)
     else:
         ids = [row.qr_code_id for row in sessione.inserimenti.all()]
         corretto = _valuta_sequenza(enigma, ids)
 
     if not corretto:
-        return _payload(
-            sessione,
-            messaggio=enigma.testo_fallimento or "Non è la soluzione.",
-            feedback="sbagliato",
-        )
+        if enigma.tipo == Enigma.TIPO_SEQUENZA and not enigma.riordino_su_dispositivo:
+            sessione.inserimenti.all().delete()
+            sessione.save(update_fields=["updated_at"])
+            messaggio = enigma.testo_fallimento or "Non è la soluzione. Scansiona di nuovo tutti i QR."
+        else:
+            messaggio = enigma.testo_fallimento or "Non è la soluzione."
+        return _payload(sessione, messaggio=messaggio, feedback="sbagliato")
 
     esito_premi = []
     task = None
+    premio_negato = False
     if not sessione.premi_assegnati:
-        esito_premi = _assegna_premi(sessione.personaggio, enigma)
+        from personaggi.enigma_models import EnigmaErogazione
+
+        if premio_disponibile(enigma, sessione.personaggio):
+            esito_premi = _assegna_premi(sessione.personaggio, enigma)
+            EnigmaErogazione.objects.create(enigma=enigma, personaggio=sessione.personaggio)
+        else:
+            premio_negato = True
+        # La task si risolve anche se il premio è esaurito, salvo task a risoluzione unica.
         task = _risolvi_task(sessione.personaggio, enigma)
         sessione.premi_assegnati = True
         sessione.personaggio.aggiungi_log(f"Ha risolto l'enigma «{enigma.nome}».")
@@ -391,6 +607,7 @@ def invia_soluzione(sessione, body: dict) -> dict:
         "corretto": True,
         "testo": enigma.testo_successo or "",
         "premi": esito_premi,
+        "premio_negato": premio_negato,
         "task": task,
     }
     sessione.risolta_at = timezone.now()
@@ -411,7 +628,9 @@ def invia_soluzione(sessione, body: dict) -> dict:
 def riordina(sessione, ordine: list[str]) -> dict:
     from personaggi.enigma_models import EnigmaSessione
 
-    sessione = EnigmaSessione.objects.select_for_update().get(pk=sessione.pk)
+    sessione = EnigmaSessione.objects.select_for_update().select_related("enigma").get(pk=sessione.pk)
+    if not sessione.enigma.riordino_su_dispositivo:
+        return _payload(sessione, messaggio="Questo enigma non si riordina sul dispositivo: scansiona di nuovo i QR.")
     if sessione.stato != EnigmaSessione.STATO_APERTA:
         return _payload(sessione, messaggio="Non puoi riordinare in questo stato.")
     attuali = {row.qr_code_id: row for row in sessione.inserimenti.all()}
@@ -431,7 +650,9 @@ def riordina(sessione, ordine: list[str]) -> dict:
 def rimuovi_pezzo(sessione, qr_code_id: str) -> dict:
     from personaggi.enigma_models import EnigmaSessione
 
-    sessione = EnigmaSessione.objects.select_for_update().get(pk=sessione.pk)
+    sessione = EnigmaSessione.objects.select_for_update().select_related("enigma").get(pk=sessione.pk)
+    if not sessione.enigma.riordino_su_dispositivo:
+        return _payload(sessione, messaggio="Questo enigma non si riordina sul dispositivo: scansiona di nuovo i QR.")
     if sessione.stato != EnigmaSessione.STATO_APERTA:
         return _payload(sessione, messaggio="Non puoi togliere QR in questo stato.")
     sessione.inserimenti.filter(qr_code_id=qr_code_id).delete()
@@ -529,6 +750,78 @@ def _come_bool(raw, default=False):
     return str(raw).lower() in ("1", "true", "yes", "on")
 
 
+def _valida_domanda_staff(domanda: dict):
+    from personaggi.enigma_models import Enigma
+
+    modalita = domanda["modalita_risposta"]
+    if modalita not in (Enigma.RISPOSTA_SINGOLA, Enigma.RISPOSTA_MULTIPLA, Enigma.RISPOSTA_TESTO):
+        raise EnigmaSalvaError(_errore("Scegli la modalità di risposta."))
+    if not (domanda.get("testo") or "").strip():
+        raise EnigmaSalvaError(_errore("Ogni domanda deve avere un testo."))
+    if modalita == Enigma.RISPOSTA_TESTO:
+        if not domanda["risposte"]:
+            raise EnigmaSalvaError(_errore("Inserisci almeno una risposta accettata."))
+        return
+    opzioni = domanda["opzioni"]
+    if any(not op["testo"] for op in opzioni) or not opzioni:
+        raise EnigmaSalvaError(_errore("Ogni opzione deve avere un testo."))
+    if modalita == Enigma.RISPOSTA_SINGOLA:
+        if len(opzioni) < 2:
+            raise EnigmaSalvaError(_errore("La scelta singola vuole almeno due opzioni."))
+        if sum(1 for op in opzioni if op["corretta"]) != 1:
+            raise EnigmaSalvaError(_errore("Segna una sola opzione corretta."))
+    elif len(opzioni) < 1:
+        raise EnigmaSalvaError(_errore("Aggiungi almeno un'opzione."))
+
+
+def _domande_dal_payload(data: dict) -> list[dict]:
+    grezze = data.get("domande")
+    if not isinstance(grezze, list) or not grezze:
+        grezze = [
+            {
+                "testo": data.get("testo") or "",
+                "modalita_risposta": data.get("modalita_risposta") or "",
+                "opzioni": data.get("opzioni") or [],
+                "risposte": data.get("risposte") or [],
+            }
+        ]
+    domande = []
+    for grezza in grezze:
+        if not isinstance(grezza, dict):
+            continue
+        domande.append(
+            {
+                "testo": (grezza.get("testo") or "").strip(),
+                "modalita_risposta": (grezza.get("modalita_risposta") or "").strip(),
+                "opzioni": [
+                    {"testo": (op.get("testo") or "").strip(), "corretta": bool(op.get("corretta"))}
+                    for op in (grezza.get("opzioni") or [])
+                    if isinstance(op, dict)
+                ],
+                "risposte": [str(x).strip() for x in (grezza.get("risposte") or []) if str(x).strip()],
+            }
+        )
+    return domande
+
+
+def reset_soluzioni(enigma) -> dict:
+    """Azzera soluzioni ed erogazioni. I premi già dati restano ai personaggi."""
+    from personaggi.enigma_models import EnigmaSessione
+
+    with transaction.atomic():
+        enigma.erogazioni.all().delete()
+        for sessione in EnigmaSessione.objects.select_for_update().filter(enigma=enigma):
+            sessione.inserimenti.all().delete()
+            sessione.stato = EnigmaSessione.STATO_APERTA
+            sessione.cattura = False
+            sessione.premi_assegnati = False
+            sessione.risolta_at = None
+            sessione.esito = {}
+            sessione.domanda_estratta = None
+            sessione.save()
+    return serializza_staff(enigma, con_risoluzioni=True)
+
+
 def salva_enigma(data: dict, instance=None):
     """Crea o sostituisce un enigma a partire dal payload staff. Ritorna l'istanza."""
     from personaggi.enigma_models import (
@@ -547,31 +840,21 @@ def salva_enigma(data: dict, instance=None):
     if tipo not in (Enigma.TIPO_DOMANDA, Enigma.TIPO_SEQUENZA):
         raise EnigmaSalvaError(_errore("Tipo enigma sconosciuto."))
 
-    opzioni = list(data.get("opzioni") or [])
-    risposte = [str(x).strip() for x in (data.get("risposte") or []) if str(x).strip()]
     pezzi = list(data.get("pezzi") or [])
     premi = list(data.get("premi") or [])
-    modalita = (data.get("modalita_risposta") or "").strip()
+    domande = _domande_dal_payload(data) if tipo == Enigma.TIPO_DOMANDA else []
+    modalita = domande[0]["modalita_risposta"] if domande else ""
 
     if tipo == Enigma.TIPO_DOMANDA:
-        if modalita not in (Enigma.RISPOSTA_SINGOLA, Enigma.RISPOSTA_MULTIPLA, Enigma.RISPOSTA_TESTO):
-            raise EnigmaSalvaError(_errore("Scegli la modalità di risposta."))
-        if modalita == Enigma.RISPOSTA_TESTO:
-            if not risposte:
-                raise EnigmaSalvaError(_errore("Inserisci almeno una risposta accettata."))
-        else:
-            testi = [(o.get("testo") or "").strip() for o in opzioni]
-            if any(not t for t in testi) or not testi:
-                raise EnigmaSalvaError(_errore("Ogni opzione deve avere un testo."))
-            corrette = [bool(o.get("corretta")) for o in opzioni]
-            if modalita == Enigma.RISPOSTA_SINGOLA:
-                if len(opzioni) < 2:
-                    raise EnigmaSalvaError(_errore("La scelta singola vuole almeno due opzioni."))
-                if sum(1 for c in corrette if c) != 1:
-                    raise EnigmaSalvaError(_errore("Segna una sola opzione corretta."))
-            elif len(opzioni) < 1:
-                raise EnigmaSalvaError(_errore("Aggiungi almeno un'opzione."))
+        if not domande:
+            raise EnigmaSalvaError(_errore("Aggiungi almeno una domanda."))
+        for domanda in domande:
+            _valida_domanda_staff(domanda)
+        modalita_domande = data.get("modalita_domande") or Enigma.DOMANDE_TUTTE
+        if modalita_domande not in (Enigma.DOMANDE_CASO, Enigma.DOMANDE_UNA, Enigma.DOMANDE_TUTTE):
+            raise EnigmaSalvaError(_errore("Scegli come si risolve l'enigma a domande."))
     else:
+        modalita_domande = Enigma.DOMANDE_TUTTE
         qr_ids = []
         for pezzo in pezzi:
             qr_id = str(pezzo.get("qr_code_id") or pezzo.get("id") or "").strip()
@@ -599,6 +882,21 @@ def salva_enigma(data: dict, instance=None):
             if trigger and trigger.id in qr_ids:
                 raise EnigmaSalvaError(_errore("Il QR scatenante non può essere anche un pezzo."))
 
+    premi_illimitati = _come_bool(data.get("premi_illimitati"), False)
+    premi_massimi = _come_int(data.get("premi_massimi"))
+    if premi_massimi is None:
+        premi_massimi = 1
+    if not premi_illimitati and premi_massimi < 1:
+        raise EnigmaSalvaError(_errore("Il numero di ricompense deve essere almeno 1, oppure illimitato."))
+    rigenerazione = data.get("rigenerazione") or Enigma.RIGEN_NESSUNA
+    if rigenerazione not in (Enigma.RIGEN_NESSUNA, Enigma.RIGEN_GLOBALE, Enigma.RIGEN_PERSONAGGIO):
+        raise EnigmaSalvaError(_errore("Rigenerazione sconosciuta."))
+    rigenerazione_ore = _come_int(data.get("rigenerazione_ore"))
+    if rigenerazione != Enigma.RIGEN_NESSUNA and (rigenerazione_ore is None or rigenerazione_ore < 1):
+        raise EnigmaSalvaError(_errore("Indica ogni quante ore si rigenera il premio."))
+    if rigenerazione == Enigma.RIGEN_NESSUNA:
+        rigenerazione_ore = None
+
     missione_id = data.get("missione_id") or None
     if missione_id in ("", "null"):
         missione_id = None
@@ -619,6 +917,12 @@ def salva_enigma(data: dict, instance=None):
         enigma.testo_fallimento = data.get("testo_fallimento") or ""
         enigma.tipo = tipo
         enigma.modalita_risposta = modalita if tipo == Enigma.TIPO_DOMANDA else ""
+        enigma.modalita_domande = modalita_domande if tipo == Enigma.TIPO_DOMANDA else Enigma.DOMANDE_TUTTE
+        enigma.riordino_su_dispositivo = _come_bool(data.get("riordino_su_dispositivo"), False)
+        enigma.premi_illimitati = premi_illimitati
+        enigma.premi_massimi = max(1, premi_massimi)
+        enigma.rigenerazione = rigenerazione
+        enigma.rigenerazione_ore = rigenerazione_ore
         enigma.ordine_rilevante = _come_bool(data.get("ordine_rilevante"), True)
         enigma.modalita_soluzione = (data.get("modalita_soluzione") or "") if tipo == Enigma.TIPO_SEQUENZA else ""
         enigma.extra = (data.get("extra") or "") if tipo == Enigma.TIPO_SEQUENZA else ""
@@ -630,22 +934,40 @@ def salva_enigma(data: dict, instance=None):
         enigma.missione_id = missione_id
         enigma.save()
 
+        enigma.sessioni.update(domanda_estratta=None)
         enigma.opzioni.all().delete()
         enigma.risposte_accettate.all().delete()
+        enigma.domande.all().delete()
         enigma.pezzi.all().delete()
         enigma.premi.all().delete()
 
-        if tipo == Enigma.TIPO_DOMANDA and modalita != Enigma.RISPOSTA_TESTO:
-            for i, op in enumerate(opzioni):
-                EnigmaOpzione.objects.create(
+        if tipo == Enigma.TIPO_DOMANDA:
+            from personaggi.enigma_models import EnigmaDomanda
+
+            for i, domanda in enumerate(domande):
+                riga = EnigmaDomanda.objects.create(
                     enigma=enigma,
-                    testo=(op.get("testo") or "").strip(),
-                    corretta=bool(op.get("corretta")),
+                    testo=domanda["testo"],
+                    modalita_risposta=domanda["modalita_risposta"],
                     ordine=i,
                 )
-        if tipo == Enigma.TIPO_DOMANDA and modalita == Enigma.RISPOSTA_TESTO:
-            for i, testo in enumerate(risposte):
-                EnigmaRispostaAccettata.objects.create(enigma=enigma, testo=testo, ordine=i)
+                if domanda["modalita_risposta"] != Enigma.RISPOSTA_TESTO:
+                    for j, op in enumerate(domanda["opzioni"]):
+                        EnigmaOpzione.objects.create(
+                            enigma=enigma,
+                            domanda=riga,
+                            testo=op["testo"],
+                            corretta=op["corretta"],
+                            ordine=j,
+                        )
+                else:
+                    for j, testo in enumerate(domanda["risposte"]):
+                        EnigmaRispostaAccettata.objects.create(
+                            enigma=enigma,
+                            domanda=riga,
+                            testo=testo,
+                            ordine=j,
+                        )
         if tipo == Enigma.TIPO_SEQUENZA:
             for i, pezzo in enumerate(pezzi):
                 qr_id = str(pezzo.get("qr_code_id") or pezzo.get("id")).strip()
@@ -653,24 +975,35 @@ def salva_enigma(data: dict, instance=None):
 
         for i, premio in enumerate(premi):
             kind = premio.get("tipo") or premio.get("kind")
-            if kind not in (
-                EnigmaPremio.TIPO_OGGETTO,
-                EnigmaPremio.TIPO_TESSITURA,
-                EnigmaPremio.TIPO_CERIMONIALE,
-                EnigmaPremio.TIPO_INFUSIONE,
-            ):
+            if kind not in dict(EnigmaPremio.TIPO_CHOICES):
                 raise EnigmaSalvaError(_errore("Tipo premio sconosciuto."))
-            campi = {"enigma": enigma, "tipo": kind, "ordine": i}
+            campi = {"enigma": enigma, "tipo": kind, "ordine": i, "quantita": 1}
+            copie = _come_int(premio.get("quantita"))
             if kind == EnigmaPremio.TIPO_OGGETTO:
                 oid = premio.get("oggetto_base_id")
                 if not OggettoBase.objects.filter(pk=oid).exists():
                     raise EnigmaSalvaError(_errore("Oggetto non trovato."))
                 campi["oggetto_base_id"] = oid
-            elif kind == EnigmaPremio.TIPO_TESSITURA:
+                campi["quantita"] = max(1, copie or 1)
+            elif kind in (EnigmaPremio.TIPO_TESSITURA, EnigmaPremio.TIPO_CONSUMABILE):
                 tid = premio.get("tessitura_id")
                 if not Tessitura.objects.filter(pk=tid).exists():
                     raise EnigmaSalvaError(_errore("Tessitura non trovata."))
                 campi["tessitura_id"] = tid
+                if kind == EnigmaPremio.TIPO_CONSUMABILE:
+                    campi["quantita"] = max(1, copie or 1)
+            elif kind in (EnigmaPremio.TIPO_CREDITI_DEPOSITO, EnigmaPremio.TIPO_CREDITI_CORRENTE):
+                try:
+                    importo = Decimal(str(premio.get("importo")))
+                except (InvalidOperation, TypeError, ValueError):
+                    raise EnigmaSalvaError(_errore("Indica la somma di crediti."))
+                if importo <= 0:
+                    raise EnigmaSalvaError(_errore("La somma di crediti deve essere maggiore di zero."))
+                campi["importo"] = importo
+            elif kind == EnigmaPremio.TIPO_PUNTI:
+                if copie is None or copie < 1:
+                    raise EnigmaSalvaError(_errore("Indica quanti punti caratteristica assegnare."))
+                campi["quantita"] = copie
             elif kind == EnigmaPremio.TIPO_CERIMONIALE:
                 cid = premio.get("cerimoniale_id")
                 if not Cerimoniale.objects.filter(pk=cid).exists():
@@ -689,6 +1022,7 @@ def serializza_staff(enigma, *, con_risoluzioni: bool = False) -> dict:
     from personaggi.enigma_models import EnigmaSessione
     from personaggi.qr_logic import annotate_staff_avista_qr
 
+    _assicura_domande_legacy(enigma)
     row = annotate_staff_avista_qr(type(enigma).objects.filter(pk=enigma.pk)).first()
     premi = []
     for premio in enigma.premi.all():
@@ -701,11 +1035,18 @@ def serializza_staff(enigma, *, con_risoluzioni: bool = False) -> dict:
             nome = premio.cerimoniale.nome
         elif premio.infusione_id:
             nome = premio.infusione.nome
+        elif premio.tipo in (premio.TIPO_CREDITI_DEPOSITO, premio.TIPO_CREDITI_CORRENTE):
+            dove = "deposito" if premio.tipo == premio.TIPO_CREDITI_DEPOSITO else "corrente"
+            nome = f"{premio.importo} crediti ({dove})"
+        elif premio.tipo == premio.TIPO_PUNTI:
+            nome = f"{premio.quantita} punti caratteristica"
         premi.append(
             {
                 "id": str(premio.id),
                 "tipo": premio.tipo,
                 "nome": nome,
+                "quantita": premio.quantita,
+                "importo": str(premio.importo) if premio.importo is not None else None,
                 "oggetto_base_id": premio.oggetto_base_id,
                 "tessitura_id": premio.tessitura_id,
                 "cerimoniale_id": premio.cerimoniale_id,
@@ -720,6 +1061,12 @@ def serializza_staff(enigma, *, con_risoluzioni: bool = False) -> dict:
         "testo_fallimento": enigma.testo_fallimento,
         "tipo": enigma.tipo,
         "modalita_risposta": enigma.modalita_risposta,
+        "modalita_domande": enigma.modalita_domande,
+        "riordino_su_dispositivo": enigma.riordino_su_dispositivo,
+        "premi_illimitati": enigma.premi_illimitati,
+        "premi_massimi": enigma.premi_massimi,
+        "rigenerazione": enigma.rigenerazione,
+        "rigenerazione_ore": enigma.rigenerazione_ore,
         "ordine_rilevante": enigma.ordine_rilevante,
         "modalita_soluzione": enigma.modalita_soluzione,
         "soglia_parziale": enigma.soglia_parziale,
@@ -733,6 +1080,19 @@ def serializza_staff(enigma, *, con_risoluzioni: bool = False) -> dict:
             for op in enigma.opzioni.all()
         ],
         "risposte": [r.testo for r in enigma.risposte_accettate.all()],
+        "domande": [
+            {
+                "id": str(domanda.id),
+                "testo": domanda.testo,
+                "modalita_risposta": domanda.modalita_risposta,
+                "opzioni": [
+                    {"id": str(op.id), "testo": op.testo, "corretta": op.corretta}
+                    for op in domanda.opzioni.all()
+                ],
+                "risposte": [r.testo for r in domanda.risposte_accettate.all()],
+            }
+            for domanda in enigma.domande.all()
+        ],
         "pezzi": [
             {"qr_code_id": p.qr_code_id, "etichetta": _etichetta_qr(p.qr_code)}
             for p in enigma.pezzi.select_related("qr_code", "qr_code__vista")
@@ -816,6 +1176,7 @@ def cerca_catalogo(*, kind: str, q: str = "") -> list[dict]:
     modelli = {
         EnigmaPremio.TIPO_OGGETTO: (OggettoBase, "oggetto_base"),
         EnigmaPremio.TIPO_TESSITURA: (Tessitura, "tessitura"),
+        EnigmaPremio.TIPO_CONSUMABILE: (Tessitura, "consumabile"),
         EnigmaPremio.TIPO_CERIMONIALE: (Cerimoniale, "cerimoniale"),
         EnigmaPremio.TIPO_INFUSIONE: (Infusione, "infusione"),
     }

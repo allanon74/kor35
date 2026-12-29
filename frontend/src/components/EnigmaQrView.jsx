@@ -27,9 +27,7 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
   const dati = data?.dati || {};
   const { selectedCharacterId, isCampaignStaffer, isDjangoStaff, isGlobalSuperuser } = useCharacter();
   const puoInserireCodice = Boolean(isCampaignStaffer || isDjangoStaff || isGlobalSuperuser);
-  const [testo, setTesto] = useState('');
-  const [scelta, setScelta] = useState('');
-  const [scelte, setScelte] = useState(() => new Set());
+  const [risposte, setRisposte] = useState({});
   const [busy, setBusy] = useState(false);
   const [errore, setErrore] = useState('');
   const [manuale, setManuale] = useState('');
@@ -114,11 +112,26 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
     esegui(() => enigmaRiordina(dati.sessione_id, pezzi.map((p) => p.qr_code_id), onLogout));
   };
 
+  const domande = (dati.domande && dati.domande.length)
+    ? dati.domande
+    : [{ id: 'legacy', testo: '', modalita_risposta: dati.modalita_risposta, opzioni: dati.opzioni || [] }];
+
+  const aggiornaRisposta = (domandaId, patch) => {
+    setRisposte((prev) => ({ ...prev, [domandaId]: { ...(prev[domandaId] || {}), ...patch } }));
+  };
+
   const inviaDomanda = () => {
-    const body = {};
-    if (dati.modalita_risposta === 'testo') body.testo = testo;
-    else if (dati.modalita_risposta === 'singola') body.opzione_id = scelta;
-    else body.opzione_ids = [...scelte];
+    const payload = domande.map((domanda) => {
+      const data = risposte[domanda.id] || {};
+      const riga = { domanda_id: domanda.id };
+      if (domanda.modalita_risposta === 'testo') riga.testo = data.testo || '';
+      else if (domanda.modalita_risposta === 'singola') riga.opzione_id = data.scelta || '';
+      else riga.opzione_ids = [...(data.scelte || [])];
+      return riga;
+    });
+    const body = domande.length === 1 && domande[0].id === 'legacy'
+      ? payload[0]
+      : { risposte: payload };
     esegui(() => enigmaInvia(dati.sessione_id, body, onLogout));
   };
 
@@ -134,6 +147,9 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
       {data?.messaggio ? <p className="text-sm text-amber-200">{data.messaggio}</p> : null}
       {dati.testo ? <RichHtml content={dati.testo} className="prose prose-invert prose-sm max-w-none text-gray-200" /> : null}
 
+      {esito.premio_negato ? (
+        <p className="text-sm text-amber-300">Il premio di questo enigma non è più disponibile.</p>
+      ) : null}
       {esito.premi?.length ? (
         <ul className="rounded-lg border border-emerald-800/60 bg-emerald-950/40 p-3 text-sm text-emerald-100 space-y-1">
           {esito.premi.map((p, i) => (
@@ -161,6 +177,10 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
             {dati.extra === 'ignora'
               ? 'Un QR che non c’entra non viene calcolato.'
               : 'Un QR che non c’entra fa fallire il tentativo.'}
+            {' '}
+            {dati.riordino_su_dispositivo
+              ? 'Puoi riordinare i QR da questa lista.'
+              : 'Se la soluzione è sbagliata devi scansionare di nuovo tutti i QR.'}
           </p>
           <ol className="space-y-2">
             {(dati.pezzi || []).map((p, index) => (
@@ -170,7 +190,7 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
                   {p.etichetta}
                   {p.attivato ? <span className="ml-2 text-[10px] uppercase text-emerald-400">attivato</span> : null}
                 </span>
-                {dati.stato === 'aperta' ? (
+                {dati.stato === 'aperta' && dati.riordino_su_dispositivo ? (
                   <span className="flex shrink-0 gap-1">
                     <button type="button" className="min-h-11 min-w-11 rounded bg-gray-800" aria-label="Sposta su" onClick={() => sposta(index, -1)}><ChevronUp size={16} /></button>
                     <button type="button" className="min-h-11 min-w-11 rounded bg-gray-800" aria-label="Sposta giù" onClick={() => sposta(index, 1)}><ChevronDown size={16} /></button>
@@ -225,39 +245,52 @@ const EnigmaQrView = ({ data, onLogout, onReplace, onStealSuccess, onPilotRipara
       ) : null}
 
       {!sequenza && dati.stato === 'aperta' ? (
-        <div className="space-y-2">
-          {dati.modalita_risposta === 'testo' ? (
-            <textarea
-              value={testo}
-              onChange={(e) => setTesto(e.target.value)}
-              rows={3}
-              className="w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-base"
-              placeholder="La tua risposta"
-            />
+        <div className="space-y-4">
+          {dati.modalita_domande === 'una' && domande.length > 1 ? (
+            <p className="text-xs text-gray-400">Basta rispondere bene a una domanda.</p>
           ) : null}
-          {dati.modalita_risposta === 'singola' ? (dati.opzioni || []).map((op) => (
-            <label key={op.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-gray-700 px-3 py-2">
-              <input type="radio" name="enigma-opzione" checked={scelta === op.id} onChange={() => setScelta(op.id)} />
-              <span className="text-sm">{op.testo}</span>
-            </label>
-          )) : null}
-          {dati.modalita_risposta === 'multipla' ? (dati.opzioni || []).map((op) => (
-            <label key={op.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-gray-700 px-3 py-2">
-              <input
-                type="checkbox"
-                checked={scelte.has(op.id)}
-                onChange={() => {
-                  setScelte((prev) => {
-                    const next = new Set(prev);
-                    if (next.has(op.id)) next.delete(op.id);
-                    else next.add(op.id);
-                    return next;
-                  });
-                }}
-              />
-              <span className="text-sm">{op.testo}</span>
-            </label>
-          )) : null}
+          {dati.modalita_domande === 'tutte' && domande.length > 1 ? (
+            <p className="text-xs text-gray-400">Servono tutte le risposte giuste.</p>
+          ) : null}
+          {domande.map((domanda, indice) => {
+            const data = risposte[domanda.id] || {};
+            const scelte = new Set(data.scelte || []);
+            return (
+              <div key={domanda.id} className="space-y-2">
+                {domanda.testo ? <p className="text-sm font-semibold text-white">{domande.length > 1 ? `${indice + 1}. ` : ''}{domanda.testo}</p> : null}
+                {domanda.modalita_risposta === 'testo' ? (
+                  <textarea
+                    value={data.testo || ''}
+                    onChange={(e) => aggiornaRisposta(domanda.id, { testo: e.target.value })}
+                    rows={3}
+                    className="w-full rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-base"
+                    placeholder="La tua risposta"
+                  />
+                ) : null}
+                {domanda.modalita_risposta === 'singola' ? (domanda.opzioni || []).map((op) => (
+                  <label key={op.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-gray-700 px-3 py-2">
+                    <input type="radio" name={`enigma-opzione-${domanda.id}`} checked={data.scelta === op.id} onChange={() => aggiornaRisposta(domanda.id, { scelta: op.id })} />
+                    <span className="text-sm">{op.testo}</span>
+                  </label>
+                )) : null}
+                {domanda.modalita_risposta === 'multipla' ? (domanda.opzioni || []).map((op) => (
+                  <label key={op.id} className="flex min-h-11 items-center gap-3 rounded-lg border border-gray-700 px-3 py-2">
+                    <input
+                      type="checkbox"
+                      checked={scelte.has(op.id)}
+                      onChange={() => {
+                        const next = new Set(scelte);
+                        if (next.has(op.id)) next.delete(op.id);
+                        else next.add(op.id);
+                        aggiornaRisposta(domanda.id, { scelte: [...next] });
+                      }}
+                    />
+                    <span className="text-sm">{op.testo}</span>
+                  </label>
+                )) : null}
+              </div>
+            );
+          })}
         </div>
       ) : null}
 

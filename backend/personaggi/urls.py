@@ -234,6 +234,7 @@ urlpatterns = [
     path('api/qrcode/<str:qrcode_id>/', views.QrCodeDetailView.as_view(), name='api_qrcode_detail'),
     path('api/staff/enigmi/cerca-qr/', EnigmaCercaQrView.as_view(), name='api_enigma_cerca_qr'),
     path('api/staff/enigmi/cerca-catalogo/', EnigmaCercaCatalogoView.as_view(), name='api_enigma_cerca_catalogo'),
+    path('api/staff/enigmi/<int:pk>/reset/', EnigmaStaffViewSet.as_view({'post': 'reset'}), name='api_enigma_reset'),
     path('api/enigmi/sessione/<uuid:sid>/invia/', EnigmaInviaView.as_view(), name='api_enigma_invia'),
     path('api/enigmi/sessione/<uuid:sid>/riordina/', EnigmaRiordinaView.as_view(), name='api_enigma_riordina'),
     path('api/enigmi/sessione/<uuid:sid>/rimuovi/', EnigmaRimuoviView.as_view(), name='api_enigma_rimuovi'),

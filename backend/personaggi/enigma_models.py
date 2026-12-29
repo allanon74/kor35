@@ -47,6 +47,24 @@ class Enigma(A_vista):
         (EXTRA_IGNORA, "I QR fuori elenco non contano"),
     )
 
+    DOMANDE_CASO = "caso"
+    DOMANDE_UNA = "una"
+    DOMANDE_TUTTE = "tutte"
+    DOMANDE_CHOICES = (
+        (DOMANDE_CASO, "Una domanda estratta a caso"),
+        (DOMANDE_UNA, "Basta una risposta giusta"),
+        (DOMANDE_TUTTE, "Servono tutte le risposte giuste"),
+    )
+
+    RIGEN_NESSUNA = "nessuna"
+    RIGEN_GLOBALE = "globale"
+    RIGEN_PERSONAGGIO = "personaggio"
+    RIGEN_CHOICES = (
+        (RIGEN_NESSUNA, "Nessuna rigenerazione"),
+        (RIGEN_GLOBALE, "Una finestra per tutto l'enigma"),
+        (RIGEN_PERSONAGGIO, "Una finestra per ogni personaggio"),
+    )
+
     tipo = models.CharField(max_length=16, choices=TIPO_CHOICES, default=TIPO_DOMANDA, db_index=True)
     testo_successo = models.TextField(blank=True, default="")
     testo_fallimento = models.TextField(blank=True, default="")
@@ -56,7 +74,35 @@ class Enigma(A_vista):
         choices=RISPOSTA_CHOICES,
         blank=True,
         default="",
-        help_text="Solo per il tipo domanda.",
+        help_text="Copia della prima domanda, per i record creati prima delle domande multiple.",
+    )
+    modalita_domande = models.CharField(
+        max_length=16,
+        choices=DOMANDE_CHOICES,
+        default=DOMANDE_TUTTE,
+        help_text="Come si considera risolto un enigma con più domande.",
+    )
+    riordino_su_dispositivo = models.BooleanField(
+        default=False,
+        help_text="Sequenza: se falso, un ordine sbagliato obbliga a riscansionare tutti i QR.",
+    )
+    premi_illimitati = models.BooleanField(
+        default=False,
+        help_text="Se vero, ogni soluzione corretta può ricevere il premio.",
+    )
+    premi_massimi = models.PositiveIntegerField(
+        default=1,
+        help_text="Quante erogazioni del premio sono ammesse. Default: solo il primo risolutore.",
+    )
+    rigenerazione = models.CharField(
+        max_length=16,
+        choices=RIGEN_CHOICES,
+        default=RIGEN_NESSUNA,
+    )
+    rigenerazione_ore = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Ore della finestra di rigenerazione.",
     )
     ordine_rilevante = models.BooleanField(
         default=True,
@@ -97,6 +143,27 @@ class Enigma(A_vista):
         return self.nome or f"Enigma {self.pk}"
 
 
+class EnigmaDomanda(models.Model):
+    """Una domanda dell'enigma. Un enigma a domande ne ha almeno una."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    sync_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    enigma = models.ForeignKey(Enigma, on_delete=models.CASCADE, related_name="domande")
+    testo = models.TextField(blank=True, default="")
+    modalita_risposta = models.CharField(max_length=16, choices=Enigma.RISPOSTA_CHOICES)
+    ordine = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["ordine", "created_at"]
+        verbose_name = "Domanda enigma"
+        verbose_name_plural = "Domande enigma"
+
+    def __str__(self):
+        return (self.testo or "")[:80] or f"Domanda {self.pk}"
+
+
 class EnigmaOpzione(models.Model):
     """Voce di una domanda a scelta. `corretta` non esce verso il giocatore."""
 
@@ -105,6 +172,13 @@ class EnigmaOpzione(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     sync_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
     enigma = models.ForeignKey(Enigma, on_delete=models.CASCADE, related_name="opzioni")
+    domanda = models.ForeignKey(
+        EnigmaDomanda,
+        on_delete=models.CASCADE,
+        related_name="opzioni",
+        null=True,
+        blank=True,
+    )
     testo = models.CharField(max_length=500)
     corretta = models.BooleanField(default=False)
     ordine = models.PositiveIntegerField(default=0)
@@ -126,6 +200,13 @@ class EnigmaRispostaAccettata(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
     sync_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
     enigma = models.ForeignKey(Enigma, on_delete=models.CASCADE, related_name="risposte_accettate")
+    domanda = models.ForeignKey(
+        EnigmaDomanda,
+        on_delete=models.CASCADE,
+        related_name="risposte_accettate",
+        null=True,
+        blank=True,
+    )
     testo = models.CharField(max_length=500)
     ordine = models.PositiveIntegerField(default=0)
 
@@ -168,19 +249,29 @@ class EnigmaPremio(models.Model):
     TIPO_TESSITURA = "tessitura"
     TIPO_CERIMONIALE = "cerimoniale"
     TIPO_INFUSIONE = "infusione"
+    TIPO_CONSUMABILE = "consumabile"
+    TIPO_CREDITI_DEPOSITO = "crediti_deposito"
+    TIPO_CREDITI_CORRENTE = "crediti_corrente"
+    TIPO_PUNTI = "punti_caratteristica"
     TIPO_CHOICES = (
         (TIPO_OGGETTO, "Oggetto"),
         (TIPO_TESSITURA, "Tessitura"),
         (TIPO_CERIMONIALE, "Cerimoniale"),
         (TIPO_INFUSIONE, "Infusione"),
+        (TIPO_CONSUMABILE, "Consumabile"),
+        (TIPO_CREDITI_DEPOSITO, "Crediti di deposito"),
+        (TIPO_CREDITI_CORRENTE, "Crediti correnti"),
+        (TIPO_PUNTI, "Punti caratteristica"),
     )
+    TIPI_CATALOGO = (TIPO_OGGETTO, TIPO_TESSITURA, TIPO_CERIMONIALE, TIPO_INFUSIONE, TIPO_CONSUMABILE)
+    TIPI_IMPORTO = (TIPO_CREDITI_DEPOSITO, TIPO_CREDITI_CORRENTE, TIPO_PUNTI)
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     sync_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
     enigma = models.ForeignKey(Enigma, on_delete=models.CASCADE, related_name="premi")
-    tipo = models.CharField(max_length=16, choices=TIPO_CHOICES)
+    tipo = models.CharField(max_length=32, choices=TIPO_CHOICES)
     oggetto_base = models.ForeignKey(
         "personaggi.OggettoBase",
         on_delete=models.CASCADE,
@@ -208,6 +299,17 @@ class EnigmaPremio(models.Model):
         null=True,
         blank=True,
         related_name="premi_enigma",
+    )
+    quantita = models.PositiveIntegerField(
+        default=1,
+        help_text="Copie di oggetto o consumabile, oppure punti caratteristica.",
+    )
+    importo = models.DecimalField(
+        max_digits=12,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Somma di crediti, se il premio è in crediti.",
     )
     ordine = models.PositiveIntegerField(default=0)
 
@@ -247,6 +349,20 @@ class EnigmaPremio(models.Model):
                         cerimoniale__isnull=True,
                         infusione__isnull=False,
                     )
+                    | Q(
+                        tipo="consumabile",
+                        oggetto_base__isnull=True,
+                        tessitura__isnull=False,
+                        cerimoniale__isnull=True,
+                        infusione__isnull=True,
+                    )
+                    | Q(
+                        tipo__in=["crediti_deposito", "crediti_corrente", "punti_caratteristica"],
+                        oggetto_base__isnull=True,
+                        tessitura__isnull=True,
+                        cerimoniale__isnull=True,
+                        infusione__isnull=True,
+                    )
                 ),
             ),
         ]
@@ -282,6 +398,14 @@ class EnigmaSessione(models.Model):
     premi_assegnati = models.BooleanField(default=False)
     risolta_at = models.DateTimeField(null=True, blank=True)
     esito = models.JSONField(default=dict, blank=True)
+    domanda_estratta = models.ForeignKey(
+        "personaggi.EnigmaDomanda",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sessioni_estratte",
+        help_text="Domanda mostrata quando l'enigma ne estrae una a caso.",
+    )
 
     class Meta:
         constraints = [
@@ -322,3 +446,23 @@ class EnigmaSessionePezzo(models.Model):
         ]
         verbose_name = "QR inserito nell'enigma"
         verbose_name_plural = "QR inseriti nell'enigma"
+
+
+class EnigmaErogazione(models.Model):
+    """Una volta in cui il premio dell'enigma è stato dato a un personaggio."""
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    sync_id = models.UUIDField(default=uuid.uuid4, unique=True, editable=False, db_index=True)
+    enigma = models.ForeignKey(Enigma, on_delete=models.CASCADE, related_name="erogazioni")
+    personaggio = models.ForeignKey(
+        "personaggi.Personaggio",
+        on_delete=models.CASCADE,
+        related_name="erogazioni_enigma",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Erogazione premio enigma"
+        verbose_name_plural = "Erogazioni premio enigma"

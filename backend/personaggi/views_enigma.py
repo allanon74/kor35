@@ -16,6 +16,7 @@ from personaggi.enigma_service import (
     cerca_qr,
     chiudi_sessione,
     invia_soluzione,
+    reset_soluzioni,
     rimuovi_pezzo,
     riordina,
     salva_enigma,
@@ -68,6 +69,10 @@ class EnigmaStaffViewSet(viewsets.ViewSet):
         enigma = get_object_or_404(Enigma, pk=pk)
         enigma.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def reset(self, request, pk=None):
+        enigma = get_object_or_404(Enigma, pk=pk)
+        return Response(reset_soluzioni(enigma))
 
 
 class EnigmaCercaQrView(APIView):

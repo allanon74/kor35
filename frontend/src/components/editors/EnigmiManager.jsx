@@ -13,10 +13,18 @@ import {
   staffDeleteEnigma,
   staffGetEnigma,
   staffGetEnigmi,
+  staffResetEnigma,
   staffUpdateEnigma,
 } from '../../api';
 
 const inputClass = 'w-full min-h-11 rounded-lg border border-gray-600 bg-gray-900 px-3 py-2 text-sm';
+
+const domandaVuota = () => ({
+  testo: '',
+  modalita_risposta: 'singola',
+  opzioni: [{ testo: '', corretta: true }, { testo: '', corretta: false }],
+  risposte: [''],
+});
 
 const vuoto = () => ({
   nome: '',
@@ -25,17 +33,30 @@ const vuoto = () => ({
   testo_fallimento: '',
   tipo: 'domanda',
   modalita_risposta: 'singola',
+  modalita_domande: 'tutte',
   ordine_rilevante: true,
+  riordino_su_dispositivo: false,
   modalita_soluzione: 'esatta',
   soglia_parziale: 3,
   extra: 'fallisce',
+  premi_illimitati: false,
+  premi_massimi: 1,
+  rigenerazione: 'nessuna',
+  rigenerazione_ore: 24,
   missione_id: null,
   missione_titolo: '',
-  opzioni: [{ testo: '', corretta: true }, { testo: '', corretta: false }],
-  risposte: [''],
+  domande: [domandaVuota()],
   pezzi: [],
   premi: [],
 });
+
+const nomePremio = (p) => {
+  if (p.tipo === 'crediti_deposito') return `${p.importo} crediti di deposito`;
+  if (p.tipo === 'crediti_corrente') return `${p.importo} crediti correnti`;
+  if (p.tipo === 'punti_caratteristica') return `${p.quantita} punti caratteristica`;
+  if ((p.tipo === 'oggetto_base' || p.tipo === 'consumabile') && Number(p.quantita) > 1) return `${p.quantita} × ${p.nome}`;
+  return p.nome;
+};
 
 const EnigmiManager = ({ onLogout }) => {
   const [items, setItems] = useState([]);
@@ -83,11 +104,24 @@ const EnigmiManager = ({ onLogout }) => {
       return;
     }
     const full = await staffGetEnigma(row.id, onLogout);
+    const domande = full.domande?.length
+      ? full.domande.map((d) => ({
+        ...domandaVuota(),
+        ...d,
+        opzioni: d.opzioni?.length ? d.opzioni : domandaVuota().opzioni,
+        risposte: d.risposte?.length ? d.risposte : [''],
+      }))
+      : [{
+        ...domandaVuota(),
+        testo: full.testo || '',
+        modalita_risposta: full.modalita_risposta || 'singola',
+        opzioni: full.opzioni?.length ? full.opzioni : domandaVuota().opzioni,
+        risposte: full.risposte?.length ? full.risposte : [''],
+      }];
     setEditing({
       ...vuoto(),
       ...full,
-      opzioni: full.opzioni?.length ? full.opzioni : vuoto().opzioni,
-      risposte: full.risposte?.length ? full.risposte : [''],
+      domande,
       pezzi: full.pezzi || [],
       premi: full.premi || [],
     });
@@ -101,14 +135,24 @@ const EnigmiManager = ({ onLogout }) => {
       testo_successo: editing.testo_successo,
       testo_fallimento: editing.testo_fallimento,
       tipo: editing.tipo,
-      modalita_risposta: editing.modalita_risposta,
+      modalita_risposta: editing.domande?.[0]?.modalita_risposta || editing.modalita_risposta,
+      modalita_domande: editing.modalita_domande,
       ordine_rilevante: editing.ordine_rilevante,
+      riordino_su_dispositivo: Boolean(editing.riordino_su_dispositivo),
       modalita_soluzione: editing.modalita_soluzione,
       soglia_parziale: Number(editing.soglia_parziale) || null,
       extra: editing.extra,
+      premi_illimitati: Boolean(editing.premi_illimitati),
+      premi_massimi: Number(editing.premi_massimi) || 1,
+      rigenerazione: editing.rigenerazione || 'nessuna',
+      rigenerazione_ore: Number(editing.rigenerazione_ore) || null,
       missione_id: editing.missione_id,
-      opzioni: editing.opzioni,
-      risposte: (editing.risposte || []).map((r) => (typeof r === 'string' ? r : r.testo)).filter(Boolean),
+      domande: (editing.domande || []).map((d) => ({
+        testo: d.testo,
+        modalita_risposta: d.modalita_risposta,
+        opzioni: d.opzioni,
+        risposte: (d.risposte || []).map((r) => (typeof r === 'string' ? r : r.testo)).filter(Boolean),
+      })),
       pezzi: editing.pezzi,
       premi: editing.premi,
     };
@@ -116,7 +160,7 @@ const EnigmiManager = ({ onLogout }) => {
       const saved = editing.id
         ? await staffUpdateEnigma(editing.id, payload, onLogout)
         : await staffCreateEnigma(payload, onLogout);
-      setEditing({ ...vuoto(), ...saved, opzioni: saved.opzioni?.length ? saved.opzioni : vuoto().opzioni, risposte: saved.risposte?.length ? saved.risposte : [''] });
+      setEditing({ ...vuoto(), ...saved, domande: saved.domande?.length ? saved.domande : [domandaVuota()] });
       setMsg('Salvato.');
       load();
     } catch (e) {
@@ -153,7 +197,8 @@ const EnigmiManager = ({ onLogout }) => {
   const aggiungiPremio = (row) => {
     const premio = { tipo: row.kind, nome: row.nome };
     if (row.kind === 'oggetto_base') premio.oggetto_base_id = row.id;
-    if (row.kind === 'tessitura') premio.tessitura_id = row.id;
+    if (row.kind === 'tessitura' || row.kind === 'consumabile') premio.tessitura_id = row.id;
+    if (row.kind === 'oggetto_base' || row.kind === 'consumabile') premio.quantita = 1;
     if (row.kind === 'cerimoniale') premio.cerimoniale_id = row.id;
     if (row.kind === 'infusione') premio.infusione_id = row.id;
     setEditing((prev) => ({ ...prev, premi: [...prev.premi, premio] }));
@@ -230,70 +275,115 @@ const EnigmiManager = ({ onLogout }) => {
 
             {editing.tipo === 'domanda' ? (
               <div className="space-y-3 rounded-xl border border-gray-700 p-3">
-                <label className="block text-sm">Risposta
-                  <select className={inputClass} value={editing.modalita_risposta} onChange={(e) => setEditing({ ...editing, modalita_risposta: e.target.value })}>
-                    <option value="singola">Singola</option>
-                    <option value="multipla">Multipla</option>
-                    <option value="testo">Testo libero</option>
+                <label className="block text-sm">Quando l&apos;enigma è risolto
+                  <select className={inputClass} value={editing.modalita_domande || 'tutte'} onChange={(e) => setEditing({ ...editing, modalita_domande: e.target.value })}>
+                    <option value="caso">Risposta giusta a una domanda estratta a caso</option>
+                    <option value="una">Basta una sola risposta giusta</option>
+                    <option value="tutte">Servono tutte le risposte giuste</option>
                   </select>
                 </label>
-                {editing.modalita_risposta === 'testo' ? (
-                  <div className="space-y-2">
-                    <p className="text-xs text-gray-400">Più risposte accettate. Maiuscole, accenti e simboli non contano. ß vale s.</p>
-                    {(editing.risposte || ['']).map((risposta, i) => (
-                      <input
-                        key={i}
-                        className={inputClass}
-                        value={risposta}
-                        placeholder={`Risposta ${i + 1}`}
-                        onChange={(e) => {
-                          const risposte = [...editing.risposte];
-                          risposte[i] = e.target.value;
-                          setEditing({ ...editing, risposte });
-                        }}
-                      />
-                    ))}
-                    <button type="button" className={staffSecondaryBtnClass} onClick={() => setEditing({ ...editing, risposte: [...editing.risposte, ''] })}>Altra risposta</button>
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <p className="text-xs text-gray-400">
-                      {editing.modalita_risposta === 'singola'
-                        ? 'Una sola opzione è quella giusta.'
-                        : 'Puoi marcarne più di una, oppure nessuna: in quel caso la risposta giusta è non selezionarne.'}
-                    </p>
-                    {editing.opzioni.map((op, i) => (
-                      <div key={i} className="flex flex-wrap items-center gap-2">
-                        <input
-                          className={`${inputClass} min-w-0 flex-1`}
-                          value={op.testo}
-                          placeholder={`Opzione ${i + 1}`}
-                          onChange={(e) => {
-                            const opzioni = editing.opzioni.map((row, j) => (j === i ? { ...row, testo: e.target.value } : row));
-                            setEditing({ ...editing, opzioni });
-                          }}
-                        />
-                        <label className="flex min-h-11 items-center gap-2 text-xs">
+                {(editing.domande || []).map((domanda, di) => (
+                  <div key={di} className="space-y-2 rounded-lg border border-gray-800 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-bold">Domanda {di + 1}</p>
+                      {(editing.domande || []).length > 1 ? (
+                        <button type="button" className="min-h-11 text-sm text-red-300" onClick={() => setEditing({ ...editing, domande: editing.domande.filter((_, j) => j !== di) })}>Togli</button>
+                      ) : null}
+                    </div>
+                    <textarea
+                      className={inputClass}
+                      rows={2}
+                      value={domanda.testo || ''}
+                      placeholder="Testo della domanda"
+                      onChange={(e) => {
+                        const domande = editing.domande.map((row, j) => (j === di ? { ...row, testo: e.target.value } : row));
+                        setEditing({ ...editing, domande });
+                      }}
+                    />
+                    <select
+                      className={inputClass}
+                      value={domanda.modalita_risposta}
+                      onChange={(e) => {
+                        const domande = editing.domande.map((row, j) => (j === di ? { ...row, modalita_risposta: e.target.value } : row));
+                        setEditing({ ...editing, domande });
+                      }}
+                    >
+                      <option value="singola">Singola</option>
+                      <option value="multipla">Multipla</option>
+                      <option value="testo">Testo libero</option>
+                    </select>
+                    {domanda.modalita_risposta === 'testo' ? (
+                      <div className="space-y-2">
+                        <p className="text-xs text-gray-400">Più risposte accettate. Maiuscole, accenti e simboli non contano.</p>
+                        {(domanda.risposte || ['']).map((risposta, i) => (
                           <input
-                            type={editing.modalita_risposta === 'singola' ? 'radio' : 'checkbox'}
-                            name="corretta"
-                            checked={Boolean(op.corretta)}
-                            onChange={() => {
-                              const opzioni = editing.opzioni.map((row, j) => {
-                                if (editing.modalita_risposta === 'singola') return { ...row, corretta: j === i };
-                                if (j !== i) return row;
-                                return { ...row, corretta: !row.corretta };
+                            key={i}
+                            className={inputClass}
+                            value={risposta}
+                            placeholder={`Risposta ${i + 1}`}
+                            onChange={(e) => {
+                              const domande = editing.domande.map((row, j) => {
+                                if (j !== di) return row;
+                                const risposte = [...row.risposte];
+                                risposte[i] = e.target.value;
+                                return { ...row, risposte };
                               });
-                              setEditing({ ...editing, opzioni });
+                              setEditing({ ...editing, domande });
                             }}
                           />
-                          Corretta
-                        </label>
+                        ))}
+                        <button type="button" className={staffSecondaryBtnClass} onClick={() => {
+                          const domande = editing.domande.map((row, j) => (j === di ? { ...row, risposte: [...row.risposte, ''] } : row));
+                          setEditing({ ...editing, domande });
+                        }}>Altra risposta</button>
                       </div>
-                    ))}
-                    <button type="button" className={staffSecondaryBtnClass} onClick={() => setEditing({ ...editing, opzioni: [...editing.opzioni, { testo: '', corretta: false }] })}>Altra opzione</button>
+                    ) : (
+                      <div className="space-y-2">
+                        {(domanda.opzioni || []).map((op, i) => (
+                          <div key={i} className="flex flex-wrap items-center gap-2">
+                            <input
+                              className={`${inputClass} min-w-0 flex-1`}
+                              value={op.testo}
+                              placeholder={`Opzione ${i + 1}`}
+                              onChange={(e) => {
+                                const domande = editing.domande.map((row, j) => {
+                                  if (j !== di) return row;
+                                  return { ...row, opzioni: row.opzioni.map((item, k) => (k === i ? { ...item, testo: e.target.value } : item)) };
+                                });
+                                setEditing({ ...editing, domande });
+                              }}
+                            />
+                            <label className="flex min-h-11 items-center gap-2 text-xs">
+                              <input
+                                type={domanda.modalita_risposta === 'singola' ? 'radio' : 'checkbox'}
+                                name={`corretta-${di}`}
+                                checked={Boolean(op.corretta)}
+                                onChange={() => {
+                                  const domande = editing.domande.map((row, j) => {
+                                    if (j !== di) return row;
+                                    const opzioni = row.opzioni.map((item, k) => {
+                                      if (row.modalita_risposta === 'singola') return { ...item, corretta: k === i };
+                                      if (k !== i) return item;
+                                      return { ...item, corretta: !item.corretta };
+                                    });
+                                    return { ...row, opzioni };
+                                  });
+                                  setEditing({ ...editing, domande });
+                                }}
+                              />
+                              Corretta
+                            </label>
+                          </div>
+                        ))}
+                        <button type="button" className={staffSecondaryBtnClass} onClick={() => {
+                          const domande = editing.domande.map((row, j) => (j === di ? { ...row, opzioni: [...row.opzioni, { testo: '', corretta: false }] } : row));
+                          setEditing({ ...editing, domande });
+                        }}>Altra opzione</button>
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
+                <button type="button" className={staffSecondaryBtnClass} onClick={() => setEditing({ ...editing, domande: [...(editing.domande || []), domandaVuota()] })}>Altra domanda</button>
               </div>
             ) : (
               <div className="space-y-3 rounded-xl border border-gray-700 p-3">
@@ -301,6 +391,11 @@ const EnigmiManager = ({ onLogout }) => {
                   <input type="checkbox" checked={editing.ordine_rilevante} onChange={(e) => setEditing({ ...editing, ordine_rilevante: e.target.checked })} />
                   L&apos;ordine è rilevante
                 </label>
+                <label className="flex min-h-11 items-center gap-2 text-sm">
+                  <input type="checkbox" checked={Boolean(editing.riordino_su_dispositivo)} onChange={(e) => setEditing({ ...editing, riordino_su_dispositivo: e.target.checked })} />
+                  Se l&apos;ordine è sbagliato, si può riordinare dalla lista sul dispositivo
+                </label>
+                <p className="text-xs text-gray-500">Se non è spuntato, un tentativo sbagliato obbliga a scansionare di nuovo tutti i QR.</p>
                 <label className="block text-sm">Soluzione
                   <select className={inputClass} value={editing.modalita_soluzione} onChange={(e) => setEditing({ ...editing, modalita_soluzione: e.target.value })}>
                     <option value="esatta">Esatta: tutti i QR scelti e solo quelli</option>
@@ -366,10 +461,56 @@ const EnigmiManager = ({ onLogout }) => {
             )}
 
             <div className="space-y-2 rounded-xl border border-gray-700 p-3">
-              <p className="text-sm font-bold">Premi alla soluzione</p>
+              <p className="text-sm font-bold">Quante ricompense</p>
+              <label className="flex min-h-11 items-center gap-2 text-sm">
+                <input type="checkbox" checked={Boolean(editing.premi_illimitati)} onChange={(e) => setEditing({ ...editing, premi_illimitati: e.target.checked })} />
+                Illimitate
+              </label>
+              {!editing.premi_illimitati ? (
+                <label className="block text-sm">Numero di ricompense
+                  <input type="number" min={1} className={inputClass} value={editing.premi_massimi} onChange={(e) => setEditing({ ...editing, premi_massimi: e.target.value })} />
+                </label>
+              ) : null}
+              <label className="block text-sm">Rigenerazione
+                <select className={inputClass} value={editing.rigenerazione || 'nessuna'} onChange={(e) => setEditing({ ...editing, rigenerazione: e.target.value })}>
+                  <option value="nessuna">Nessuna: solo reset manuale</option>
+                  <option value="globale">Ogni tot ore, per tutto l&apos;enigma</option>
+                  <option value="personaggio">Ogni tot ore, per ogni personaggio</option>
+                </select>
+              </label>
+              {editing.rigenerazione && editing.rigenerazione !== 'nessuna' ? (
+                <label className="block text-sm">Ore
+                  <input type="number" min={1} className={inputClass} value={editing.rigenerazione_ore || ''} onChange={(e) => setEditing({ ...editing, rigenerazione_ore: e.target.value })} />
+                </label>
+              ) : null}
+              <p className="text-xs text-gray-500">Default: il premio va solo al primo risolutore, senza reset automatico. Se il premio è esaurito, la task collegata si risolve lo stesso, salvo task a risoluzione unica.</p>
+              <p className="text-sm font-bold pt-2">Premi alla soluzione</p>
+              <p className="text-xs text-gray-500">Si possono sommare più premi: crediti, consumabili, tecniche, oggetti.</p>
+              <div className="flex flex-wrap gap-2">
+                <input type="number" min={1} step="0.01" className={`${inputClass} sm:w-28`} placeholder="Crediti" value={editing.creditiImporto || ''} onChange={(e) => setEditing({ ...editing, creditiImporto: e.target.value })} />
+                <button type="button" className={staffSecondaryBtnClass} onClick={() => {
+                  const importo = Number(editing.creditiImporto);
+                  if (!importo || importo <= 0) return;
+                  setEditing({ ...editing, premi: [...editing.premi, { tipo: 'crediti_deposito', importo, nome: `${importo} crediti di deposito` }], creditiImporto: '' });
+                }}>Deposito</button>
+                <button type="button" className={staffSecondaryBtnClass} onClick={() => {
+                  const importo = Number(editing.creditiImporto);
+                  if (!importo || importo <= 0) return;
+                  setEditing({ ...editing, premi: [...editing.premi, { tipo: 'crediti_corrente', importo, nome: `${importo} crediti correnti` }], creditiImporto: '' });
+                }}>Corrente</button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <input type="number" min={1} className={`${inputClass} sm:w-28`} placeholder="Punti" value={editing.puntiQuantita || ''} onChange={(e) => setEditing({ ...editing, puntiQuantita: e.target.value })} />
+                <button type="button" className={staffSecondaryBtnClass} onClick={() => {
+                  const quantita = Number(editing.puntiQuantita);
+                  if (!quantita || quantita < 1) return;
+                  setEditing({ ...editing, premi: [...editing.premi, { tipo: 'punti_caratteristica', quantita, nome: `${quantita} punti caratteristica` }], puntiQuantita: '' });
+                }}>Punti caratteristica</button>
+              </div>
               <div className="flex flex-wrap gap-2">
                 <select className={`${inputClass} sm:w-44`} value={catKind} onChange={(e) => setCatKind(e.target.value)}>
                   <option value="oggetto_base">Oggetto</option>
+                  <option value="consumabile">Consumabile</option>
                   <option value="tessitura">Tessitura</option>
                   <option value="cerimoniale">Cerimoniale</option>
                   <option value="infusione">Infusione</option>
@@ -387,7 +528,19 @@ const EnigmiManager = ({ onLogout }) => {
               <ul className="text-sm">
                 {editing.premi.map((p, i) => (
                   <li key={`${p.tipo}-${p.nome}-${i}`} className="flex items-center justify-between gap-2">
-                    <span>{p.nome} <span className="text-xs text-gray-500">({p.tipo})</span></span>
+                    <span className="min-w-0 flex-1">{nomePremio(p)} <span className="text-xs text-gray-500">({p.tipo})</span></span>
+                    {(p.tipo === 'oggetto_base' || p.tipo === 'consumabile') ? (
+                      <input
+                        type="number"
+                        min={1}
+                        className="min-h-11 w-16 rounded border border-gray-600 bg-gray-900 px-2 text-sm"
+                        value={p.quantita || 1}
+                        onChange={(e) => {
+                          const premi = editing.premi.map((row, j) => (j === i ? { ...row, quantita: Number(e.target.value) || 1 } : row));
+                          setEditing({ ...editing, premi });
+                        }}
+                      />
+                    ) : null}
                     <button type="button" className="min-h-11 text-red-300" onClick={() => setEditing({ ...editing, premi: editing.premi.filter((_, j) => j !== i) })}>Togli</button>
                   </li>
                 ))}
@@ -431,6 +584,22 @@ const EnigmiManager = ({ onLogout }) => {
                     Risolto da: {editing.risoluzioni.map((r) => r.personaggio).join(', ')}
                   </div>
                 ) : null}
+                <button
+                  type="button"
+                  className={staffSecondaryBtnClass}
+                  onClick={async () => {
+                    if (!window.confirm('Azzerare soluzioni e conteggio premi? I premi già dati restano ai personaggi.')) return;
+                    try {
+                      const saved = await staffResetEnigma(editing.id, onLogout);
+                      setEditing({ ...vuoto(), ...saved, domande: saved.domande?.length ? saved.domande : [domandaVuota()] });
+                      setMsg('Soluzioni azzerate.');
+                    } catch (e) {
+                      setMsg(e.message || 'Reset non riuscito');
+                    }
+                  }}
+                >
+                  Reset manuale delle soluzioni
+                </button>
               </div>
             ) : (
               <p className="text-xs text-gray-500">Salva l&apos;enigma per collegare il QR che lo apre.</p>
