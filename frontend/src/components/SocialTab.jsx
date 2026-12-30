@@ -195,6 +195,7 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
     isGlobalSuperuser,
   } = useCharacter();
   const staffVeNotaPg = isCampaignStaffer || isDjangoStaff || isGlobalSuperuser;
+  const staffPuoVedereGruppiNascosti = staffVeNotaPg || isAdmin;
   const { startCall, busy: callBusy } = useChiamataVocale();
   const rubricheAbilitate = canAccessModulo ? canAccessModulo('rubriche') : true;
   const [posts, setPosts] = useState([]);
@@ -694,8 +695,20 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
     [groups, selectedGroupId]
   );
 
+  const canInspectSelectedGroup = useMemo(() => {
+    if (!selectedGroup) return false;
+    if (staffPuoVedereGruppiNascosti) return true;
+    return String(selectedGroup.my_membership_status || '') === 'ACTIVE';
+  }, [selectedGroup, staffPuoVedereGruppiNascosti]);
+
   const loadGroupDetail = useCallback(async () => {
     if (!selectedGroupId) return;
+    if (!canInspectSelectedGroup) {
+      setGroupPosts([]);
+      setGroupMessages([]);
+      setGroupMembers([]);
+      return;
+    }
     try {
       const [postsPayload, messagesPayload] = await Promise.all([
         socialGetGroupPosts(selectedGroupId, selectedCharacterId, onLogout, 1, 10),
@@ -708,7 +721,7 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
     } catch (err) {
       console.error('Errore caricamento dettaglio gruppo', err);
     }
-  }, [selectedGroupId, selectedCharacterId, onLogout, normalizeListPayload]);
+  }, [selectedGroupId, selectedCharacterId, onLogout, normalizeListPayload, canInspectSelectedGroup]);
 
   useEffect(() => {
     loadGroupDetail();
@@ -1340,6 +1353,14 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
   };
 
   const openPostFromNotification = async (notification) => {
+    if (notification?.group_id || notification?.kind === 'group_invite') {
+      setSocialViewMode('GROUPS');
+      if (notification.group_id) setSelectedGroupId(notification.group_id);
+      await loadGroups();
+      await markNotificationsAsRead();
+      setShowActivityModal(false);
+      return;
+    }
     if (notification?.articolo_id) {
       setSocialViewMode('RUBRICHE');
       setArticoloRubricaAperto(notification.articolo_id);
@@ -1376,8 +1397,10 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
     const storyId = searchParams.get('story');
     const articoloId = searchParams.get('articolo');
     const commentoId = searchParams.get('commento');
-    if (!postId && !storyId && !articoloId) return;
-    if (loading && !articoloId) return;
+    const vista = searchParams.get('vista');
+    const gruppoId = searchParams.get('gruppo');
+    if (!postId && !storyId && !articoloId && vista !== 'gruppi' && !gruppoId) return;
+    if (loading && !articoloId && vista !== 'gruppi' && !gruppoId) return;
 
     let cancelled = false;
     (async () => {
@@ -1401,6 +1424,10 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
         await ensureCommentsLoaded(numericPostId);
         if (commentId) setHighlightCommentId(Number(commentId));
       }
+      if (vista === 'gruppi' || gruppoId) {
+        setSocialViewMode('GROUPS');
+        if (gruppoId) setSelectedGroupId(Number(gruppoId));
+      }
       if (!cancelled) setSearchParams({}, { replace: true });
     })();
 
@@ -1422,18 +1449,25 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
   const handleCreateGroup = async (e) => {
     e.preventDefault();
     if (!groupCreateForm.nome.trim()) return;
-    await socialCreateGroup(
-      {
-        nome: groupCreateForm.nome.trim(),
-        descrizione: groupCreateForm.descrizione || '',
-        is_hidden: Boolean(groupCreateForm.is_hidden),
-        requires_approval: Boolean(groupCreateForm.requires_approval),
-      },
-      selectedCharacterId,
-      onLogout
-    );
+    let created;
+    try {
+      created = await socialCreateGroup(
+        {
+          nome: groupCreateForm.nome.trim(),
+          descrizione: groupCreateForm.descrizione || '',
+          is_hidden: Boolean(groupCreateForm.is_hidden),
+          requires_approval: groupCreateForm.is_hidden ? true : Boolean(groupCreateForm.requires_approval),
+        },
+        selectedCharacterId,
+        onLogout
+      );
+    } catch (err) {
+      console.error('Errore creazione gruppo', err);
+      return;
+    }
     setGroupCreateForm({ nome: '', descrizione: '', is_hidden: false, requires_approval: true });
     await loadGroups();
+    if (created?.id) setSelectedGroupId(created.id);
   };
 
   const handleRequestJoinGroup = async (groupId) => {
@@ -1534,8 +1568,8 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
   };
 
   const isGroupAdminOrStaff = useMemo(
-    () => isAdmin || String(selectedGroup?.my_role || '') === 'ADMIN',
-    [isAdmin, selectedGroup]
+    () => staffPuoVedereGruppiNascosti || String(selectedGroup?.my_role || '') === 'ADMIN',
+    [staffPuoVedereGruppiNascosti, selectedGroup]
   );
 
   const pendingMembers = useMemo(
@@ -2846,7 +2880,8 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                   value={groupCreateForm.descrizione}
                   onChange={(e) => setGroupCreateForm((p) => ({ ...p, descrizione: e.target.value }))}
                 />
-                <label className="flex items-center gap-2 text-xs text-gray-300">
+                {!groupCreateForm.is_hidden && (
+                <label className="flex items-center gap-2 text-xs text-gray-300 min-h-11">
                   <input
                     type="checkbox"
                     checked={groupCreateForm.requires_approval}
@@ -2854,17 +2889,26 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                   />
                   Richiede approvazione
                 </label>
-                {isAdmin && (
-                  <label className="flex items-center gap-2 text-xs text-gray-300">
-                    <input
-                      type="checkbox"
-                      checked={groupCreateForm.is_hidden}
-                      onChange={(e) => setGroupCreateForm((p) => ({ ...p, is_hidden: e.target.checked }))}
-                    />
-                    Gruppo invisibile (staff/admin)
-                  </label>
                 )}
-                <button className="w-full bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded p-2 text-sm font-bold">Crea</button>
+                <label className="flex items-start gap-2 text-xs text-gray-300 min-h-11">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={groupCreateForm.is_hidden}
+                    onChange={(e) => setGroupCreateForm((p) => ({
+                      ...p,
+                      is_hidden: e.target.checked,
+                      requires_approval: e.target.checked ? true : p.requires_approval,
+                    }))}
+                  />
+                  <span>
+                    Gruppo invisibile
+                    <span className="block text-[11px] text-gray-400">
+                      Solo i membri invitati e lo staff possono vederlo. Gli altri giocatori non lo trovano in elenco.
+                    </span>
+                  </span>
+                </label>
+                <button className="w-full bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded p-2 text-sm font-bold min-h-11">Crea</button>
               </form>
             </div>
             <div className="rounded-2xl border border-amber-500/20 bg-gray-900/85 p-3 space-y-2 shadow-[0_8px_28px_rgba(0,0,0,0.24)]">
@@ -2877,8 +2921,11 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                   onClick={() => setSelectedGroupId(g.id)}
                   className={`w-full text-left rounded p-2 border text-sm ${Number(selectedGroupId) === Number(g.id) ? 'bg-fuchsia-900/50 border-fuchsia-500' : 'bg-gray-800 border-gray-700 hover:bg-gray-700'}`}
                 >
-                  <div className="font-semibold">{g.nome}</div>
-                  <div className="text-[11px] text-gray-400">Membri: {g.members_count || 0} · Stato: {g.my_membership_status || 'none'}</div>
+                  <div className="font-semibold break-words">{g.nome}</div>
+                  <div className="text-[11px] text-gray-400">
+                    Membri: {g.members_count || 0} · Stato: {g.my_membership_status || (staffPuoVedereGruppiNascosti ? 'staff' : 'none')}
+                    {g.is_hidden ? ' · Nascosto' : ''}
+                  </div>
                 </button>
               ))}
             </div>
@@ -2888,39 +2935,47 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
             {selectedGroup && (
               <>
                 <div className="rounded-2xl border border-amber-500/25 bg-gray-900/85 p-4 shadow-[0_8px_28px_rgba(0,0,0,0.24)]">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-lg font-bold text-amber-100">{selectedGroup.nome}</h3>
+                  <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-lg font-bold text-amber-100 break-words">{selectedGroup.nome}</h3>
+                      {selectedGroup.is_hidden && (
+                        <div className="text-[11px] text-fuchsia-200 mt-1">Gruppo nascosto: visibile solo a membri, invitati e staff.</div>
+                      )}
                       <p className="text-sm text-gray-300 whitespace-pre-wrap">{selectedGroup.descrizione || 'Nessuna descrizione.'}</p>
                     </div>
-                    {!['ACTIVE', 'INVITED', 'REQUESTED'].includes(String(selectedGroup.my_membership_status || '')) && (
+                    {!selectedGroup.is_hidden && !['ACTIVE', 'INVITED', 'REQUESTED'].includes(String(selectedGroup.my_membership_status || '')) && (
                       <button
                         type="button"
                         onClick={() => handleRequestJoinGroup(selectedGroup.id)}
-                        className="bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded px-3 py-2 text-xs font-bold"
+                        className="bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded px-3 py-2 text-xs font-bold min-h-11"
                       >
                         Richiedi ingresso
                       </button>
                     )}
                     {selectedGroup.my_membership_status === 'INVITED' && (
-                      <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => handleAcceptInvite(selectedGroup.id)} className="bg-emerald-700 hover:bg-emerald-600 rounded px-3 py-2 text-xs font-bold">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button type="button" onClick={() => handleAcceptInvite(selectedGroup.id)} className="bg-emerald-700 hover:bg-emerald-600 rounded px-3 py-2 text-xs font-bold min-h-11">
                           Accetta invito
                         </button>
-                        <button type="button" onClick={() => handleDeclineInvite(selectedGroup.id)} className="bg-rose-700 hover:bg-rose-600 rounded px-3 py-2 text-xs font-bold">
+                        <button type="button" onClick={() => handleDeclineInvite(selectedGroup.id)} className="bg-rose-700 hover:bg-rose-600 rounded px-3 py-2 text-xs font-bold min-h-11">
                           Rifiuta invito
                         </button>
                       </div>
                     )}
                     {selectedGroup.my_membership_status === 'ACTIVE' && (
-                      <button type="button" onClick={() => handleLeaveGroup(selectedGroup.id)} className="bg-gray-700 hover:bg-gray-600 rounded px-3 py-2 text-xs font-bold">
+                      <button type="button" onClick={() => handleLeaveGroup(selectedGroup.id)} className="bg-gray-700 hover:bg-gray-600 rounded px-3 py-2 text-xs font-bold min-h-11">
                         Lascia gruppo
                       </button>
                     )}
                   </div>
                 </div>
-                {selectedGroup.my_membership_status === 'ACTIVE' ? (
+                {canInspectSelectedGroup ? (
                   <>
+                    {staffPuoVedereGruppiNascosti && selectedGroup.my_membership_status !== 'ACTIVE' && (
+                      <div className="rounded-2xl border border-cyan-500/20 bg-gray-900/85 p-3 text-xs text-cyan-100">
+                        Vista staff: puoi leggere post, chat e membri anche senza essere iscritto al gruppo.
+                      </div>
+                    )}
                     {isGroupAdminOrStaff && (
                       <div className="rounded-2xl border border-amber-500/20 bg-gray-900/85 p-4 space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.22)]">
                         <div className="text-sm font-bold text-fuchsia-200">Gestione membri</div>
@@ -2978,7 +3033,7 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                         </div>
                       </div>
                     )}
-                      {puoPubblicare && (
+                      {puoPubblicare && selectedGroup.my_membership_status === 'ACTIVE' && (
                       <div className="rounded-2xl border border-amber-500/20 bg-gray-900/85 p-4 space-y-3 shadow-[0_8px_28px_rgba(0,0,0,0.22)]">
                       <div className="text-sm font-bold text-indigo-200">Nuovo post nel gruppo</div>
                       <form onSubmit={handleCreateGroupPost} className="space-y-2">
@@ -3057,6 +3112,7 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                         ))}
                         {groupMessages.length === 0 && <div className="text-xs text-gray-400">Nessun messaggio.</div>}
                       </div>
+                      {selectedGroup.my_membership_status === 'ACTIVE' && (
                       <div className="flex gap-2">
                         <input
                           className="flex-1 bg-gray-800 rounded p-2 border border-gray-700 text-sm"
@@ -3064,13 +3120,16 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                           value={groupMessageText}
                           onChange={(e) => setGroupMessageText(e.target.value)}
                         />
-                        <button onClick={handleCreateGroupMessage} className="bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded px-3 text-sm">Invia</button>
+                        <button onClick={handleCreateGroupMessage} className="bg-linear-to-r from-indigo-700 to-fuchsia-700 hover:from-indigo-600 hover:to-fuchsia-600 rounded px-3 text-sm min-h-11">Invia</button>
                       </div>
+                      )}
                     </div>
                   </>
                 ) : (
                   <div className="rounded-2xl border border-amber-500/20 bg-gray-900/85 p-4 text-sm text-gray-300">
-                    Per vedere post e chat devi essere membro attivo del gruppo.
+                    {selectedGroup.my_membership_status === 'INVITED'
+                      ? 'Hai un invito: accettalo per vedere post e chat del gruppo.'
+                      : 'Per vedere post e chat devi essere membro attivo del gruppo.'}
                   </div>
                 )}
               </>
@@ -3459,6 +3518,9 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                   <div className="text-sm text-gray-100">
                     {n.message || (
                       <>
+                        {n.kind === 'group_invite' && (
+                          <span><b>{n.actor_name || 'Qualcuno'}</b> ti ha invitato nel gruppo <b>{n.group_name || ''}</b>.</span>
+                        )}
                         {n.kind === 'like' && <span><b>{n.actor_name}</b> ha messo like al tuo post.</span>}
                         {n.kind === 'comment' && <span><b>{n.actor_name}</b> ha commentato il tuo post.</span>}
                         {n.kind === 'comment_rubrica' && <span><b>{n.actor_name}</b> ha commentato il tuo articolo.</span>}
@@ -3483,7 +3545,7 @@ const SocialTab = ({ onLogout, onOpenMessages }) => {
                   {n.post_title && n.kind !== 'mention_story' && (
                     <div className="text-xs text-amber-200/80 mt-1">Post: {n.post_title}</div>
                   )}
-                  {(n.link || n.post_id || n.story_id) && (
+                  {(n.link || n.post_id || n.story_id || n.group_id) && (
                     <div className="text-[11px] text-sky-300/90 mt-1">Tocca per aprire</div>
                   )}
                 </button>
