@@ -54,6 +54,8 @@ from .influencer import (
     random_likes_base,
     rigenera_like_personaggio,
 )
+from .group_access import utente_staff_gruppi_social
+from .group_notifications import instafame_group_deep_link_path, notify_social_group_invite
 from .serializers import (
     SocialCommentSerializer,
     SocialGroupMembershipSerializer,
@@ -757,17 +759,24 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def _active_admin_count(self, group):
         return group.memberships.filter(status=SOCIAL_GROUP_STATUS_ACTIVE, ruolo=SOCIAL_GROUP_ROLE_ADMIN).count()
 
+    def _is_staff(self):
+        return utente_staff_gruppi_social(self.request)
+
+    def _can_manage_group(self, group, personaggio):
+        return self._is_staff() or self._is_group_admin(group, personaggio)
+
     def get_queryset(self):
         personaggio = self.get_personaggio()
         qs = SocialGroup.objects.select_related("creatore", "creatore__social_profile").all()
-        if self.request.user.is_staff:
+        if self._is_staff():
             return qs
         if not personaggio:
             return qs.filter(is_hidden=False)
-        member_group_ids = SocialGroupMembership.objects.filter(
-            personaggio=personaggio, status=SOCIAL_GROUP_STATUS_ACTIVE
+        visible_group_ids = SocialGroupMembership.objects.filter(
+            personaggio=personaggio,
+            status__in=(SOCIAL_GROUP_STATUS_ACTIVE, SOCIAL_GROUP_STATUS_INVITED),
         ).values_list("group_id", flat=True)
-        return qs.filter(Q(is_hidden=False) | Q(id__in=member_group_ids)).distinct()
+        return qs.filter(Q(is_hidden=False) | Q(id__in=visible_group_ids)).distinct()
 
     def get_serializer_context(self):
         ctx = super().get_serializer_context()
@@ -778,12 +787,33 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
         personaggio = self.get_personaggio()
         if not personaggio:
             raise permissions.PermissionDenied("Nessun personaggio selezionabile per questo utente.")
-        group = serializer.save(creatore=personaggio)
+        extra = {}
+        if serializer.validated_data.get("is_hidden"):
+            # I gruppi nascosti si raggiungono solo su invito: l'invitato deve poter accettare.
+            extra["requires_approval"] = True
+        group = serializer.save(creatore=personaggio, **extra)
         SocialGroupMembership.objects.get_or_create(
             group=group,
             personaggio=personaggio,
             defaults={"ruolo": SOCIAL_GROUP_ROLE_ADMIN, "status": SOCIAL_GROUP_STATUS_ACTIVE},
         )
+
+    def perform_update(self, serializer):
+        group = self.get_object()
+        personaggio = self.get_personaggio()
+        if not self._can_manage_group(group, personaggio):
+            raise permissions.PermissionDenied("Solo admin gruppo o staff possono modificare il gruppo.")
+        extra = {}
+        is_hidden = serializer.validated_data.get("is_hidden", group.is_hidden)
+        if is_hidden:
+            extra["requires_approval"] = True
+        serializer.save(**extra)
+
+    def perform_destroy(self, instance):
+        personaggio = self.get_personaggio()
+        if not self._can_manage_group(instance, personaggio):
+            raise permissions.PermissionDenied("Solo admin gruppo o staff possono eliminare il gruppo.")
+        instance.delete()
 
     @action(detail=False, methods=["get"])
     def my(self, request):
@@ -803,6 +833,11 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
         personaggio = self.get_personaggio()
         if not personaggio:
             return Response({"detail": "Nessun personaggio disponibile."}, status=status.HTTP_400_BAD_REQUEST)
+        if group.is_hidden:
+            return Response(
+                {"detail": "I gruppi nascosti sono accessibili solo su invito."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         m, created = SocialGroupMembership.objects.get_or_create(group=group, personaggio=personaggio)
         if not created and m.status == SOCIAL_GROUP_STATUS_ACTIVE:
             return Response({"detail": "Sei gia membro del gruppo."}, status=status.HTTP_200_OK)
@@ -814,23 +849,33 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def invite(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_group_admin(group, personaggio)):
+        if not self._can_manage_group(group, personaggio):
             raise permissions.PermissionDenied("Solo admin gruppo o staff possono invitare membri.")
         target_id = request.data.get("personaggio_target_id")
         target = Personaggio.objects.filter(id=target_id).first()
         if not target:
             return Response({"detail": "Personaggio target non trovato."}, status=status.HTTP_404_NOT_FOUND)
-        m, _ = SocialGroupMembership.objects.get_or_create(group=group, personaggio=target)
-        m.status = SOCIAL_GROUP_STATUS_INVITED if group.requires_approval else SOCIAL_GROUP_STATUS_ACTIVE
+        m, created = SocialGroupMembership.objects.get_or_create(group=group, personaggio=target)
+        if not created and m.status == SOCIAL_GROUP_STATUS_ACTIVE:
+            return Response({"detail": "Il personaggio e gia membro del gruppo."}, status=status.HTTP_200_OK)
+        # Nei gruppi nascosti l'invito resta pendente: l'invitato deve vederlo e accettarlo.
+        invite_needs_accept = group.is_hidden or group.requires_approval
+        m.status = SOCIAL_GROUP_STATUS_INVITED if invite_needs_accept else SOCIAL_GROUP_STATUS_ACTIVE
         m.invited_by = personaggio
         m.save()
+        notify_social_group_invite(
+            group=group,
+            target=target,
+            invited_by=personaggio,
+            membership_status=m.status,
+        )
         return Response(SocialGroupMembershipSerializer(m).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"])
     def approve_member(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_group_admin(group, personaggio)):
+        if not self._can_manage_group(group, personaggio):
             raise permissions.PermissionDenied("Solo admin gruppo o staff possono approvare membri.")
         target_id = request.data.get("personaggio_target_id")
         membership = SocialGroupMembership.objects.filter(group=group, personaggio_id=target_id).first()
@@ -844,7 +889,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def reject_member(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_group_admin(group, personaggio)):
+        if not self._can_manage_group(group, personaggio):
             raise permissions.PermissionDenied("Solo admin gruppo o staff possono rifiutare membri.")
         target_id = request.data.get("personaggio_target_id")
         membership = SocialGroupMembership.objects.filter(group=group, personaggio_id=target_id).first()
@@ -864,7 +909,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def set_member_role(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_group_admin(group, personaggio)):
+        if not self._can_manage_group(group, personaggio):
             raise permissions.PermissionDenied("Solo admin gruppo o staff possono modificare ruoli.")
         target_id = request.data.get("personaggio_target_id")
         ruolo = request.data.get("ruolo")
@@ -889,8 +934,10 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def members(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_active_member(group, personaggio) or not group.is_hidden):
+        if not (self._is_staff() or self._is_active_member(group, personaggio) or not group.is_hidden):
             raise permissions.PermissionDenied("Gruppo non accessibile.")
+        if group.is_hidden and not (self._is_staff() or self._is_active_member(group, personaggio)):
+            raise permissions.PermissionDenied("Solo i membri possono vedere l'elenco membri.")
         qs = group.memberships.select_related("personaggio", "personaggio__social_profile", "invited_by", "invited_by__social_profile").all().order_by("-created_at")
         paginator = SocialGroupMemberPagination()
         page = paginator.paginate_queryset(qs, request, view=self)
@@ -944,7 +991,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def posts(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_active_member(group, personaggio)):
+        if not (self._is_staff() or self._is_active_member(group, personaggio)):
             raise permissions.PermissionDenied("Solo i membri possono vedere/scrivere post nel gruppo.")
         if request.method.lower() == "get":
             qs = group.posts.select_related("autore", "autore__social_profile").all()
@@ -967,7 +1014,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
         post = SocialGroupPost.objects.filter(id=post_id, group=group).first()
         if not post:
             return Response({"detail": "Post di gruppo non trovato."}, status=status.HTTP_404_NOT_FOUND)
-        can_moderate = request.user.is_staff or self._is_group_admin(group, personaggio)
+        can_moderate = self._is_staff() or self._is_group_admin(group, personaggio)
         can_edit_own = personaggio and post.autore_id == personaggio.id
         if not (can_moderate or can_edit_own):
             raise permissions.PermissionDenied("Permessi insufficienti per modificare il post.")
@@ -983,7 +1030,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
         post = SocialGroupPost.objects.filter(id=post_id, group=group).first()
         if not post:
             return Response({"detail": "Post di gruppo non trovato."}, status=status.HTTP_404_NOT_FOUND)
-        can_moderate = request.user.is_staff or self._is_group_admin(group, personaggio)
+        can_moderate = self._is_staff() or self._is_group_admin(group, personaggio)
         can_delete_own = personaggio and post.autore_id == personaggio.id
         if not (can_moderate or can_delete_own):
             raise permissions.PermissionDenied("Permessi insufficienti per eliminare il post.")
@@ -994,7 +1041,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
     def messages(self, request, pk=None):
         group = self.get_object()
         personaggio = self.get_personaggio()
-        if not (request.user.is_staff or self._is_active_member(group, personaggio)):
+        if not (self._is_staff() or self._is_active_member(group, personaggio)):
             raise permissions.PermissionDenied("Solo i membri possono vedere/scrivere messaggi nel gruppo.")
         if request.method.lower() == "get":
             qs = group.messages.select_related("autore", "autore__social_profile").all()
@@ -1014,7 +1061,7 @@ class SocialGroupViewSet(viewsets.ModelViewSet):
         message = SocialGroupMessage.objects.filter(id=message_id, group=group).first()
         if not message:
             return Response({"detail": "Messaggio di gruppo non trovato."}, status=status.HTTP_404_NOT_FOUND)
-        can_moderate = request.user.is_staff or self._is_group_admin(group, personaggio)
+        can_moderate = self._is_staff() or self._is_group_admin(group, personaggio)
         can_delete_own = personaggio and message.autore_id == personaggio.id
         if not (can_moderate or can_delete_own):
             raise permissions.PermissionDenied("Permessi insufficienti per eliminare il messaggio.")
@@ -1420,6 +1467,36 @@ class SocialNotificationsView(APIView):
                     ),
                     "articolo_id": str(articolo.id) if articolo else None,
                     "link": rubrica_deep_link_path(articolo_id=articolo.id if articolo else None),
+                }
+            )
+
+        invite_qs = (
+            SocialGroupMembership.objects.filter(
+                personaggio=personaggio,
+                status=SOCIAL_GROUP_STATUS_INVITED,
+            )
+            .select_related("group", "invited_by", "invited_by__social_profile")
+            .order_by("-updated_at", "-created_at")
+        )
+        for invite in invite_qs[:limit]:
+            actor = invite.invited_by
+            actor_name = social_display_name(actor) if actor else ""
+            group_name = invite.group.nome if invite.group else "un gruppo"
+            events.append(
+                {
+                    "kind": "group_invite",
+                    "created_at": invite.updated_at or invite.created_at,
+                    "group_id": invite.group_id,
+                    "group_name": group_name,
+                    "actor_id": getattr(actor, "id", None),
+                    "actor_name": actor_name,
+                    "text": "",
+                    "message": (
+                        f"{actor_name} ti ha invitato nel gruppo «{group_name}» di InstaFame."
+                        if actor_name
+                        else f"Sei stato invitato nel gruppo «{group_name}» di InstaFame."
+                    ),
+                    "link": instafame_group_deep_link_path(invite.group_id),
                 }
             )
 
