@@ -346,13 +346,19 @@ PILOT_CONSOLE_ENABLED = env.bool(
 # Risposta JSON con messaggio errore DB completo (endpoint protetto da EdgeToken)
 EDGE_SYNC_VERBOSE_ERRORS = env.bool("EDGE_SYNC_VERBOSE_ERRORS", default=True)
 
-# Arcana SSO v2 (OAuth2 + PKCE)
+# Arcana Domine OpenID Connect (authorization code + PKCE).
+# ARCANA_SSO_BASE_URL è l'issuer OIDC, es. https://production.arcanadomine.it/api/auth
+# Discovery: {issuer}/.well-known/openid-configuration
 ARCANA_SSO_ENABLED = env.bool("ARCANA_SSO_ENABLED", default=False)
 ARCANA_SSO_BASE_URL = env("ARCANA_SSO_BASE_URL", default="").strip().rstrip("/")
 ARCANA_SSO_CLIENT_ID = env("ARCANA_SSO_CLIENT_ID", default="").strip()
 ARCANA_SSO_CLIENT_SECRET = env("ARCANA_SSO_CLIENT_SECRET", default="").strip()
 ARCANA_SSO_REDIRECT_URI = env("ARCANA_SSO_REDIRECT_URI", default="").strip()
 ARCANA_SSO_FRONTEND_LOGIN_PATH = env("ARCANA_SSO_FRONTEND_LOGIN_PATH", default="/login").strip()
+ARCANA_SSO_SCOPES = env(
+    "ARCANA_SSO_SCOPES",
+    default="openid profile email offline_access membership real_name",
+).strip()
 # OIDC max_age (secondi). Default "0" = richiedi autenticazione fresca. Valore vuoto = non inviare il parametro.
 ARCANA_SSO_AUTHORIZE_MAX_AGE = env("ARCANA_SSO_AUTHORIZE_MAX_AGE", default="0").strip()
 

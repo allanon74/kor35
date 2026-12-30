@@ -41,6 +41,10 @@ const LoginPage = ({ onLoginSuccess }) => {
         invalid_state: 'Sessione SSO scaduta o già usata. Riprova dal pulsante Arcana.',
         missing_code_or_state: 'Risposta incompleta da Arcana Domine.',
         missing_access_token: 'Token di accesso non ricevuto da Arcana Domine.',
+        missing_id_token: 'ID token non ricevuto da Arcana Domine.',
+        invalid_issuer: 'Risposta SSO da un issuer Arcana non atteso.',
+        email_not_verified: 'Account Arcana Domine con email non verificata.',
+        discovery_failed: 'Servizio di login Arcana Domine non raggiungibile.',
       };
       setMessage({
         text: ssoMessages[ssoError] || `Errore login Arcana Domine (${ssoError}). Riprova.`,

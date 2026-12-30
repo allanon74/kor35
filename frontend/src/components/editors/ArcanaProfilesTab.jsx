@@ -124,13 +124,35 @@ export default function ArcanaProfilesTab({ onLogout }) {
                     <div className="text-xs text-gray-400 mb-2">Dati Arcana (HR)</div>
                     <div className="space-y-1 text-gray-300">
                       <div>Sub: {row.arcana_profile_hr?.sub ?? '-'}</div>
-                      <div>AD ID: {row.arcana_profile_hr?.arcanadomine_id ?? '-'}</div>
                       <div>Username AD: {row.arcana_profile_hr?.username ?? '-'}</div>
                       <div>Nome/Cognome: {row.arcana_profile_hr?.nome || '-'} {row.arcana_profile_hr?.cognome || ''}</div>
                       <div>Email AD: {row.arcana_profile_hr?.email ?? '-'}</div>
-                      <div>Tipologia: {row.arcana_profile_hr?.tipologia ?? '-'}</div>
-                      <div>Stato: {row.arcana_profile_hr?.stato ?? '-'}</div>
-                      <div>Ruoli: {Array.isArray(row.arcana_profile_hr?.ruoli) ? row.arcana_profile_hr.ruoli.join(', ') : '-'}</div>
+                      <div>
+                        Email verificata:{' '}
+                        {row.arcana_profile_hr?.email_verified === true
+                          ? 'sì'
+                          : row.arcana_profile_hr?.email_verified === false
+                            ? 'no'
+                            : '-'}
+                      </div>
+                      <div>
+                        Membership:{' '}
+                        {row.arcana_profile_hr?.membership
+                          ? `${row.arcana_profile_hr.membership.valid ? 'valida' : 'non valida'}${
+                              row.arcana_profile_hr.membership.year
+                                ? ` (${row.arcana_profile_hr.membership.year})`
+                                : ''
+                            }`
+                          : '-'}
+                      </div>
+                      {row.arcana_profile_hr?.ruoli ? (
+                        <div>
+                          Ruoli:{' '}
+                          {Array.isArray(row.arcana_profile_hr.ruoli)
+                            ? row.arcana_profile_hr.ruoli.join(', ')
+                            : String(row.arcana_profile_hr.ruoli)}
+                        </div>
+                      ) : null}
                     </div>
                   </div>
                 </div>
